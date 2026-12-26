@@ -1,0 +1,40 @@
+name: CI
+on:
+  push:
+    branches: [master]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            cc: gcc
+          - os: ubuntu-latest
+            cc: clang
+          - os: macos-latest
+            cc: clang
+          - os: windows-latest
+            cc: cl
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      CC: ${{ matrix.cc }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake --preset debug -DCANBAN_WARNINGS_AS_ERRORS=ON
+      - run: cmake --build --preset debug
+      - run: ctest --preset debug
+  sanitizer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CC: clang
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake --preset sanitizer -DCANBAN_WARNINGS_AS_ERRORS=ON
+      - run: cmake --build --preset sanitizer
+      - run: ctest --preset sanitizer
