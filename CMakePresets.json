@@ -1,0 +1,19 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": {"major": 3, "minor": 21, "patch": 0},
+  "configurePresets": [
+    {"name": "debug", "binaryDir": "${sourceDir}/build/debug", "cacheVariables": {"CMAKE_BUILD_TYPE": "Debug", "CANBAN_BUILD_TESTS": "ON"}},
+    {"name": "release", "binaryDir": "${sourceDir}/build/release", "cacheVariables": {"CMAKE_BUILD_TYPE": "Release", "CANBAN_BUILD_TESTS": "ON"}},
+    {"name": "sanitizer", "inherits": "debug", "binaryDir": "${sourceDir}/build/sanitizer", "cacheVariables": {"CANBAN_SANITIZERS": "ON"}}
+  ],
+  "buildPresets": [
+    {"name": "debug", "configurePreset": "debug", "configuration": "Debug"},
+    {"name": "release", "configurePreset": "release", "configuration": "Release"},
+    {"name": "sanitizer", "configurePreset": "sanitizer", "configuration": "Debug"}
+  ],
+  "testPresets": [
+    {"name": "debug", "configurePreset": "debug", "configuration": "Debug", "output": {"outputOnFailure": true}},
+    {"name": "release", "configurePreset": "release", "configuration": "Release", "output": {"outputOnFailure": true}},
+    {"name": "sanitizer", "configurePreset": "sanitizer", "configuration": "Debug", "output": {"outputOnFailure": true}}
+  ]
+}
