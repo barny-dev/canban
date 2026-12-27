@@ -1,5 +1,5 @@
 #include "planner.h"
-#include "commit.h"
+#include "planner_internal.h"
 #include "validation.h"
 #include "ordering.h"
 #include "entity.h"
@@ -9,7 +9,6 @@
 #include <string.h>
 #include <yyjson.h>
 
-struct cb_plan { cb_state *candidate; char *payload; size_t size; char primary[33]; int no_op; const cb_store_core *origin; uint64_t base_sequence; };
 static int read_clock(cb_clock_fn clock,void *ctx,char now[21]);
 static int later_timestamp(const char now[21],yyjson_val *card,char out[31]);
 typedef struct builder { yyjson_mut_doc *doc; yyjson_mut_val *changes; } builder;
@@ -185,23 +184,6 @@ cb_plan_status cb_plan_board_delete(const cb_store_core *store,const char *id,cb
     }
     if (!add_change(&b,0,1,id,NULL,NULL)) { yyjson_mut_doc_free(b.doc); return CB_PLAN_NO_MEMORY; }
     return finish(store,&b,id,out);
-}
-typedef struct publication { cb_store_core *store; cb_plan *plan; } publication;
-static void publish(void *ctx,uint64_t seq)
-{
-    (void)seq; publication *p=ctx; cb_state *old=p->store->state;
-    p->store->state=p->plan->candidate; p->plan->candidate=NULL; cb_state_destroy(old);
-}
-cb_plan_status cb_plan_execute(cb_store_core *store,cb_plan *plan,cb_plan_result *out)
-{
-    if (out) memset(out,0,sizeof(*out));
-    if (!store || !plan || !out || (!plan->no_op && !plan->candidate)) return CB_PLAN_INVALID;
-    if (plan->origin!=store || plan->base_sequence!=store->writer.sequence) return CB_PLAN_CONFLICT;
-    publication pub={store,plan}; cb_prepared_commit prepared={plan->payload,plan->size,plan->no_op,publish,&pub};
-    uint64_t sequence=0; cb_writer_status status=cb_commit_prepared(&store->writer,&prepared,&sequence);
-    if (status!=CB_WRITER_OK) return status==CB_WRITER_OUTCOME_UNKNOWN?CB_PLAN_OUTCOME_UNKNOWN:
-        status==CB_WRITER_EXHAUSTED?CB_PLAN_EXHAUSTED:status==CB_WRITER_TOO_LARGE?CB_PLAN_TOO_LARGE:CB_PLAN_IO;
-    out->sequence=sequence; out->no_op=plan->no_op; memcpy(out->primary_id,plan->primary,33); return CB_PLAN_OK;
 }
 void cb_plan_destroy(cb_plan *plan)
 { if (plan) { cb_state_destroy(plan->candidate); free(plan->payload); free(plan); } }
