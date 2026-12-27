@@ -852,7 +852,8 @@ cb_plan_status cb_domain_plan_command(const cb_domain_view *v,const cb_command *
     if (actual) *actual=0;
     if (needed) *needed=CB_DOMAIN_NOTHING;
     if (!v || !v->board_count || !v->card_count || !v->board_at || !v->card_at ||
-        !command || !input || !needed || !out || !actual || input->id_count>SIZE_MAX/33) return CB_PLAN_INVALID;
+        !command || !input || !needed || !out || !actual || input->id_count>SIZE_MAX/33 ||
+        input->current_sequence>CB_POSITION_MAX) return CB_PLAN_INVALID;
     supplied_values values={input,0,CB_DOMAIN_NOTHING}; cb_plan_status s;
     switch (command->kind) {
     case CB_BOARD_CREATE: s=cb_domain_plan_board_create_with_config(v,supplied_id,&values,command->as.board_create.prefix,command->as.board_create.name,command->as.board_create.description,command->as.board_create.config_json,out); break;
@@ -873,5 +874,11 @@ cb_plan_status cb_domain_plan_command(const cb_domain_view *v,const cb_command *
     }
     *needed=values.needed;
     if (s==CB_PLAN_IO && values.needed!=CB_DOMAIN_NOTHING) return CB_PLAN_INPUT_REQUIRED;
+    if (s==CB_PLAN_OK) {
+        if (!(*out)->no_op && input->current_sequence==CB_POSITION_MAX) {
+            cb_domain_plan_destroy(*out); *out=NULL; return CB_PLAN_EXHAUSTED;
+        }
+        (*out)->sequence=input->current_sequence+((*out)->no_op?0:1);
+    }
     return s;
 }

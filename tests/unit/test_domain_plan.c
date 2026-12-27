@@ -25,7 +25,7 @@ int main(void)
     in.ids=ids; in.id_count=4;
     assert(cb_domain_plan_command(&v,&command,&in,&need,&first,&actual)==CB_PLAN_OK && need==CB_DOMAIN_NOTHING);
     assert(cb_domain_plan_command(&v,&command,&in,&need,&second,&actual)==CB_PLAN_OK && need==CB_DOMAIN_NOTHING);
-    assert(first->change_count==1 && !first->changes[0].is_card && !first->changes[0].is_delete);
+    assert(first->sequence==1 && first->change_count==1 && !first->changes[0].is_card && !first->changes[0].is_delete);
     assert(!strcmp(first->changes[0].board_id,second->changes[0].board_id));
     size_t an=0,bn=0; char *ap=yyjson_mut_val_write(first->changes[0].image,0,&an);
     char *bp=yyjson_mut_val_write(second->changes[0].image,0,&bn);
@@ -38,6 +38,9 @@ int main(void)
     in.id_count=5;
     assert(cb_domain_plan_command(&v,&command,&in,&need,&first,&actual)==CB_PLAN_OK && need==CB_DOMAIN_NOTHING);
     cb_domain_plan_destroy(first); first=NULL;
+    in.current_sequence=UINT64_C(9007199254740991);
+    assert(cb_domain_plan_command(&v,&command,&in,&need,&first,&actual)==CB_PLAN_EXHAUSTED && !first);
+    in.current_sequence=0;
     command.as.board_create.prefix=SLICE("1"); first=NULL;
     assert(cb_domain_plan_command(&v,&command,&in,&need,&first,&actual)==CB_PLAN_INVALID && !first && need==CB_DOMAIN_NOTHING);
 
@@ -51,7 +54,9 @@ int main(void)
     command.expected=(cb_expected_revision){1,2};
     assert(cb_domain_plan_command(&existing,&command,&in,&need,&first,&actual)==CB_PLAN_CONFLICT && actual==1 && !first);
     command.expected.value=1;
-    assert(cb_domain_plan_command(&existing,&command,&in,&need,&first,&actual)==CB_PLAN_OK && first->no_op && need==CB_DOMAIN_NOTHING);
+    in.current_sequence=UINT64_C(9007199254740991);
+    assert(cb_domain_plan_command(&existing,&command,&in,&need,&first,&actual)==CB_PLAN_OK && first->no_op && first->sequence==in.current_sequence && need==CB_DOMAIN_NOTHING);
+    in.current_sequence=0;
     cb_domain_plan_destroy(first); first=NULL;
     cb_slice renamed=SLICE("New"); command.as.card_update.title=&renamed;
     assert(cb_domain_plan_command(&existing,&command,&in,&need,&first,&actual)==CB_PLAN_INPUT_REQUIRED && need==CB_DOMAIN_TIME && !first);

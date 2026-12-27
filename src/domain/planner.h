@@ -23,11 +23,13 @@ typedef struct cb_domain_plan {
     cb_planned_change *changes;
     size_t change_count;
     char primary[33];
+    uint64_t sequence;
     int no_op;
 } cb_domain_plan;
 typedef struct cb_domain_inputs {
     const char *ids; /* id_count consecutive 33-byte, NUL-terminated IDs */
     size_t id_count;
+    uint64_t current_sequence;
     char timestamp[21]; /* 20-character UTC timestamp and terminator */
     int has_timestamp;
 } cb_domain_inputs;

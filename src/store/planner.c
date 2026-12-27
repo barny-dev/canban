@@ -20,7 +20,8 @@ cb_plan_status cb_plan_command(const cb_store_core *core,const cb_command *comma
     if (actual) *actual=0;
     if (!core || !core->state || !command || !out || !actual) return CB_PLAN_INVALID;
     cb_domain_view v={core->state,boards,cards,board_at,card_at};
-    cb_domain_inputs in={0}; char *ids=NULL; cb_domain_plan *d=NULL;
+    cb_domain_inputs in={0}; in.current_sequence=core->writer.sequence;
+    char *ids=NULL; cb_domain_plan *d=NULL;
     cb_domain_needed need; cb_plan_status s;
     /* Each planning attempt is pure. Obtain only the missing input after it
      * returns, then replay with the same cached values and committed view. */
