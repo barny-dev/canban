@@ -15,14 +15,14 @@ static yyjson_val *card_at(const void *p,size_t i) { return i?NULL:yyjson_doc_ge
 int main(void)
 {
     int empty=0; cb_domain_view v={&empty,none,none,missing,missing};
-    unsigned char ids[64]; for (size_t i=0;i<4;++i) memset(ids+i*16,(int)i+1,16);
+    char ids[132]; for (size_t i=0;i<4;++i) { memset(ids+i*33,(int)('1'+i),32); ids[i*33+32]=0; }
     cb_domain_inputs in={0}; cb_domain_needed need; uint64_t actual;
     cb_command command={0}; command.kind=CB_BOARD_CREATE;
     command.as.board_create.prefix=SLICE("CB"); command.as.board_create.name=SLICE("Board");
     command.as.board_create.description=SLICE("");
     cb_domain_plan *first=NULL,*second=NULL;
     assert(cb_domain_plan_command(&v,&command,&in,&need,&first,&actual)==CB_PLAN_INPUT_REQUIRED && need==CB_DOMAIN_ID && !first);
-    in.random_bytes=ids; in.id_count=4;
+    in.ids=ids; in.id_count=4;
     assert(cb_domain_plan_command(&v,&command,&in,&need,&first,&actual)==CB_PLAN_OK && need==CB_DOMAIN_NOTHING);
     assert(cb_domain_plan_command(&v,&command,&in,&need,&second,&actual)==CB_PLAN_OK && need==CB_DOMAIN_NOTHING);
     assert(first->change_count==1 && !first->changes[0].is_card && !first->changes[0].is_delete);
@@ -31,10 +31,9 @@ int main(void)
     char *bp=yyjson_mut_val_write(second->changes[0].image,0,&bn);
     assert(ap && bp && an==bn && !memcmp(ap,bp,an)); free(ap); free(bp);
     cb_domain_plan_destroy(first); cb_domain_plan_destroy(second); first=NULL;
-    unsigned char collisions[80];
-    memset(collisions,1,16); memset(collisions+16,1,16);
-    for (size_t i=2;i<5;++i) memset(collisions+i*16,(int)i,16);
-    in.random_bytes=collisions; in.id_count=4;
+    char collisions[165];
+    for (size_t i=0;i<5;++i) { memset(collisions+i*33,(int)('1'+(i?i-1:0)),32); collisions[i*33+32]=0; }
+    in.ids=collisions; in.id_count=4;
     assert(cb_domain_plan_command(&v,&command,&in,&need,&first,&actual)==CB_PLAN_INPUT_REQUIRED && need==CB_DOMAIN_ID && !first);
     in.id_count=5;
     assert(cb_domain_plan_command(&v,&command,&in,&need,&first,&actual)==CB_PLAN_OK && need==CB_DOMAIN_NOTHING);

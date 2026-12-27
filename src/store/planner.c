@@ -20,7 +20,7 @@ cb_plan_status cb_plan_command(const cb_store_core *core,const cb_command *comma
     if (actual) *actual=0;
     if (!core || !core->state || !command || !out || !actual) return CB_PLAN_INVALID;
     cb_domain_view v={core->state,boards,cards,board_at,card_at};
-    cb_domain_inputs in={0}; unsigned char *ids=NULL; cb_domain_plan *d=NULL;
+    cb_domain_inputs in={0}; char *ids=NULL; cb_domain_plan *d=NULL;
     cb_domain_needed need; cb_plan_status s;
     /* Each planning attempt is pure. Obtain only the missing input after it
      * returns, then replay with the same cached values and committed view. */
@@ -29,12 +29,16 @@ cb_plan_status cb_plan_command(const cb_store_core *core,const cb_command *comma
         if (s!=CB_PLAN_INPUT_REQUIRED || need==CB_DOMAIN_NOTHING) break;
         if (need==CB_DOMAIN_ID) {
             if (!rnd) { s=CB_PLAN_IO; break; }
-            if (in.id_count>=SIZE_MAX/16) { s=CB_PLAN_NO_MEMORY; break; }
-            unsigned char *next=realloc(ids,(in.id_count+1)*16);
+            if (in.id_count>=SIZE_MAX/33) { s=CB_PLAN_NO_MEMORY; break; }
+            char *next=realloc(ids,(in.id_count+1)*33);
             if (!next) { s=CB_PLAN_NO_MEMORY; break; }
             ids=next;
-            if (rnd(rctx,ids+in.id_count*16,16)!=CB_FS_OK) { s=CB_PLAN_IO; break; }
-            ++in.id_count; in.random_bytes=ids;
+            unsigned char bytes[16];
+            if (rnd(rctx,bytes,sizeof(bytes))!=CB_FS_OK) { s=CB_PLAN_IO; break; }
+            static const char hex[]="0123456789abcdef";
+            char *id=ids+in.id_count*33;
+            for (size_t i=0;i<16;++i) { id[i*2]=hex[bytes[i]>>4]; id[i*2+1]=hex[bytes[i]&15]; }
+            id[32]='\0'; ++in.id_count; in.ids=ids;
         } else {
             if (!clock || clock(cctx,in.timestamp)!=CB_FS_OK) { s=CB_PLAN_IO; break; }
             in.has_timestamp=1;

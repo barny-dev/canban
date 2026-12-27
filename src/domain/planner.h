@@ -26,7 +26,7 @@ typedef struct cb_domain_plan {
     int no_op;
 } cb_domain_plan;
 typedef struct cb_domain_inputs {
-    const unsigned char *random_bytes; /* id_count consecutive 16-byte values */
+    const char *ids; /* id_count consecutive 33-byte, NUL-terminated IDs */
     size_t id_count;
     char timestamp[21]; /* 20-character UTC timestamp and terminator */
     int has_timestamp;

@@ -7,7 +7,7 @@
 #include <string.h>
 #include <yyjson.h>
 
-typedef int (*cb_domain_random_fn)(void *,unsigned char *,size_t);
+typedef int (*cb_domain_random_fn)(void *,char [33]);
 typedef int (*cb_domain_clock_fn)(void *,char [21]);
 
 static size_t cb_domain_view_board_count(const cb_domain_view *v) { return v->board_count(v->ctx); }
@@ -46,10 +46,9 @@ static int id_used(const cb_domain_view *s,const char *id)
 static cb_plan_status make_id(const cb_domain_view *s,cb_domain_random_fn random,void *ctx,
                                const char previous[][33],size_t count,char out[33])
 {
-    static const char hex[]="0123456789abcdef";
     for (unsigned attempt=0;attempt<32;++attempt) {
-        unsigned char bytes[16]; if (random(ctx,bytes,sizeof(bytes))!=0) return CB_PLAN_IO;
-        for (size_t i=0;i<16;++i) { out[2*i]=hex[bytes[i]>>4]; out[2*i+1]=hex[bytes[i]&15]; } out[32]=0;
+        if (random(ctx,out)!=0) return CB_PLAN_IO;
+        if (out[32]!='\0' || !cb_valid_id(out,32)) return CB_PLAN_INVALID;
         int used=id_used(s,out); for (size_t i=0;i<count && !used;++i) used=!strcmp(previous[i],out);
         if (!used) return CB_PLAN_OK;
     }
@@ -832,13 +831,13 @@ typedef struct supplied_values {
     size_t next_id;
     cb_domain_needed needed;
 } supplied_values;
-static int supplied_id(void *ctx,unsigned char *out,size_t size)
+static int supplied_id(void *ctx,char out[33])
 {
     supplied_values *v=ctx;
-    if (size!=16 || !v->input->random_bytes || v->next_id>=v->input->id_count) {
+    if (!v->input->ids || v->next_id>=v->input->id_count) {
         v->needed=CB_DOMAIN_ID; return 1;
     }
-    memcpy(out,v->input->random_bytes+16*v->next_id,16); ++v->next_id; return 0;
+    memcpy(out,v->input->ids+33*v->next_id,33); ++v->next_id; return 0;
 }
 static int supplied_time(void *ctx,char out[21])
 {
@@ -853,7 +852,7 @@ cb_plan_status cb_domain_plan_command(const cb_domain_view *v,const cb_command *
     if (actual) *actual=0;
     if (needed) *needed=CB_DOMAIN_NOTHING;
     if (!v || !v->board_count || !v->card_count || !v->board_at || !v->card_at ||
-        !command || !input || !needed || !out || !actual || input->id_count>SIZE_MAX/16) return CB_PLAN_INVALID;
+        !command || !input || !needed || !out || !actual || input->id_count>SIZE_MAX/33) return CB_PLAN_INVALID;
     supplied_values values={input,0,CB_DOMAIN_NOTHING}; cb_plan_status s;
     switch (command->kind) {
     case CB_BOARD_CREATE: s=cb_domain_plan_board_create_with_config(v,supplied_id,&values,command->as.board_create.prefix,command->as.board_create.name,command->as.board_create.description,command->as.board_create.config_json,out); break;
