@@ -53,8 +53,8 @@ individual files are not an independent backup.
 
 Stop the daemon or checkpoint and close the store before copying the **entire**
 data root. Do not edit the live files or put the live database on a network or
-cloud-synchronized filesystem. The durability contract and its limits are in
-[docs/durability.md](docs/durability.md); platform limitations are tracked in
+cloud-synchronized filesystem. The [v1 format](docs/format-v1.md) and [durability contract](docs/durability.md)
+describe the on-disk representation and its limits; platform limitations are tracked in
 [docs/FOLLOWUPS.md](docs/FOLLOWUPS.md).
 
 With Clang and libFuzzer available, build the parser fuzz target separately:

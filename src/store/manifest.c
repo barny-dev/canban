@@ -15,9 +15,19 @@ cb_manifest_status cb_manifest_decode(const char *json, size_t length, cb_manife
     if (!doc) return error.code==YYJSON_READ_ERROR_MEMORY_ALLOCATION?CB_MANIFEST_OUT_OF_MEMORY:CB_MANIFEST_INVALID;
     yyjson_val *root=yyjson_doc_get_root(doc);
     if (!yyjson_is_obj(root)) { yyjson_doc_free(doc); return CB_MANIFEST_INVALID; }
-    unsigned seen=0; uint64_t version=0, seq=0; char id[33]={0};
+    unsigned seen=0; int unknown=0; uint64_t version=0, seq=0; char id[33]={0};
     yyjson_obj_iter iter=yyjson_obj_iter_with(root); yyjson_val *key;
-    cb_manifest_status result=CB_MANIFEST_INVALID;
+    cb_manifest_status result=CB_MANIFEST_INVALID; int version_seen=0;
+    while ((key=yyjson_obj_iter_next(&iter)) != NULL) {
+        if (yyjson_get_len(key)==14 && !memcmp(yyjson_get_str(key),"format_version",14)) {
+            yyjson_val *value=yyjson_obj_iter_get_val(key);
+            if (version_seen || !yyjson_is_uint(value)) goto done;
+            version_seen=1; version=yyjson_get_uint(value);
+        }
+    }
+    if (!version_seen) goto done;
+    if (version!=1) { result=CB_MANIFEST_UNSUPPORTED; goto done; }
+    iter=yyjson_obj_iter_with(root);
     while ((key=yyjson_obj_iter_next(&iter)) != NULL) {
         yyjson_val *value=yyjson_obj_iter_get_val(key); const char *name=yyjson_get_str(key);
         size_t key_len=yyjson_get_len(key); unsigned bit=0;
@@ -29,12 +39,13 @@ cb_manifest_status cb_manifest_decode(const char *json, size_t length, cb_manife
         } else if (key_len==19 && !memcmp(name,"checkpoint_sequence",19)) {
             bit=4; if (!yyjson_is_uint(value)) goto done; seq=yyjson_get_uint(value);
             if (seq>CB_JOURNAL_MAX_SEQUENCE) goto done;
-        } else goto done;
+        } else { unknown=1; continue; }
         if (seen & bit) goto done;
         seen |= bit;
     }
-    if (seen!=7) goto done;
+    if (!(seen&1)) goto done;
     if (version!=1) { result=CB_MANIFEST_UNSUPPORTED; goto done; }
+    if (seen!=7 || unknown) goto done;
     memcpy(out->database_id,id,sizeof(id)); out->checkpoint_sequence=seq;
     result=CB_MANIFEST_OK;
 done:

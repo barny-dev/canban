@@ -17,6 +17,10 @@ int main(void)
     assert(cb_manifest_decode(dup,strlen(dup),&decoded)==CB_MANIFEST_INVALID);
     const char *version="{\"format_version\":2,\"database_id\":\"0123456789abcdef0123456789abcdef\",\"checkpoint_sequence\":0}";
     assert(cb_manifest_decode(version,strlen(version),&decoded)==CB_MANIFEST_UNSUPPORTED);
+    const char *future="{\"format_version\":2,\"new_field\":true}";
+    assert(cb_manifest_decode(future,strlen(future),&decoded)==CB_MANIFEST_UNSUPPORTED);
+    const char *changed="{\"format_version\":2,\"database_id\":42}";
+    assert(cb_manifest_decode(changed,strlen(changed),&decoded)==CB_MANIFEST_UNSUPPORTED);
     const char *overflow="{\"format_version\":1,\"database_id\":\"0123456789abcdef0123456789abcdef\",\"checkpoint_sequence\":9007199254740992}";
     assert(cb_manifest_decode(overflow,strlen(overflow),&decoded)==CB_MANIFEST_INVALID);
     return 0;

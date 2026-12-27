@@ -176,7 +176,11 @@ cb_status cb_store_checkpoint(cb_store *s)
     cb_state *snapshot=cb_state_create(); if (!snapshot) return CB_INTERNAL;
     cb_owned_temps temps={0}; cb_load_status load=cb_snapshot_load(fs,snapshot,&temps);
     cb_state_destroy(snapshot);
-    if (load!=CB_LOAD_OK) { cb_owned_temps_free(&temps); return load==CB_LOAD_CORRUPT?CB_CORRUPT:load==CB_LOAD_NO_MEMORY?CB_INTERNAL:CB_IO_ERROR; }
+    if (load!=CB_LOAD_OK) {
+        cb_owned_temps_free(&temps);
+        if (load==CB_LOAD_CORRUPT) s->degraded=1;
+        return load==CB_LOAD_CORRUPT?CB_CORRUPT:load==CB_LOAD_NO_MEMORY?CB_INTERNAL:CB_IO_ERROR;
+    }
     if (cb_snapshot_clean_temps(fs,&temps)!=CB_LOAD_OK) { cb_owned_temps_free(&temps); return CB_IO_ERROR; }
     cb_owned_temps_free(&temps);
     disk_state disk={0}; disk.fs=fs; disk.status=CB_OK;
@@ -198,6 +202,7 @@ cb_status cb_store_checkpoint(cb_store *s)
             result=cs==CB_CHECKPOINT_INVALID?CB_INTERNAL:CB_IO_ERROR;
         }
     }
+    if (result==CB_CORRUPT) s->degraded=1;
     free_steps(&steps); free(segments.v); free(disk.boards); free(disk.cards); return result;
 }
 cb_status cb_store_close(cb_store *s)
