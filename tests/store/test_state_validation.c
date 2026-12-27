@@ -25,6 +25,9 @@ int main(void)
     assert(cb_state_ordered_board(state,0) && cb_state_ordered_card(state,0));
     assert(!cb_state_find_reference(state,"CB",2));
     cb_state_destroy(state);
+    const char *collision="{\"id\":\"00000000000000000000000000000001\",\"prefix\":\"CB\",\"name\":\"Board\",\"description\":\"\",\"revision\":1,\"next_card_number\":1,\"columns\":[{\"id\":\"00000000000000000000000000000001\",\"name\":\"Backlog\"}],\"labels\":[]}";
+    yyjson_doc *collision_doc=read_doc(collision); yyjson_val *collision_board[]={yyjson_doc_get_root(collision_doc)};
+    assert(cb_state_validate(collision_board,1,NULL,0)==CB_STATE_INVALID); yyjson_doc_free(collision_doc);
     assert(cb_state_validate(NULL,0,NULL,0)==CB_STATE_VALID);
     assert(cb_state_validate(boards,1,cards,1)==CB_STATE_VALID);
     assert(cb_state_validate(boards,1,cards,2)==CB_STATE_INVALID); /* WIP limit */

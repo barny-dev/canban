@@ -40,6 +40,46 @@ static board_info *find_board(board_info *boards,size_t n,const char *id)
     while (lo<hi) { size_t mid=lo+(hi-lo)/2; int c=strcmp(boards[mid].id,id); if (c<0) lo=mid+1; else hi=mid; }
     return lo<n && !strcmp(boards[lo].id,id) ? &boards[lo] : NULL;
 }
+static int string_pointer_cmp(const void *a,const void *b)
+{ return strcmp(*(const char *const *)a,*(const char *const *)b); }
+static cb_state_status unique_entity_ids(yyjson_val *const *boards,size_t bn,yyjson_val *const *cards,size_t cn)
+{
+    size_t count=0;
+    if (bn>SIZE_MAX-cn) return CB_STATE_NO_MEMORY;
+    count=bn+cn;
+    for (size_t i=0;i<bn;++i) {
+        size_t columns=yyjson_arr_size(yyjson_obj_get(boards[i],"columns"));
+        size_t labels=yyjson_arr_size(yyjson_obj_get(boards[i],"labels"));
+        if (columns>SIZE_MAX-count || labels>SIZE_MAX-count-columns) return CB_STATE_NO_MEMORY;
+        count+=columns+labels;
+    }
+    for (size_t i=0;i<cn;++i) {
+        yyjson_val *items=yyjson_obj_get(cards[i],"checklist"); size_t n=items?yyjson_arr_size(items):0;
+        if (n>SIZE_MAX-count) return CB_STATE_NO_MEMORY;
+        count+=n;
+    }
+    if (count>SIZE_MAX/sizeof(char *)) return CB_STATE_NO_MEMORY;
+    const char **ids=count?malloc(count*sizeof(*ids)):NULL;
+    if (count && !ids) return CB_STATE_NO_MEMORY;
+    size_t at=0;
+    for (size_t i=0;i<bn;++i) {
+        ids[at++]=yyjson_get_str(yyjson_obj_get(boards[i],"id"));
+        const char *names[]={"columns","labels"};
+        for (size_t k=0;k<2;++k) {
+            yyjson_val *array=yyjson_obj_get(boards[i],names[k]),*item; size_t j,n;
+            yyjson_arr_foreach(array,j,n,item) ids[at++]=yyjson_get_str(yyjson_obj_get(item,"id"));
+        }
+    }
+    for (size_t i=0;i<cn;++i) {
+        ids[at++]=yyjson_get_str(yyjson_obj_get(cards[i],"id"));
+        yyjson_val *items=yyjson_obj_get(cards[i],"checklist"),*item; size_t j,n;
+        if (items) yyjson_arr_foreach(items,j,n,item) ids[at++]=yyjson_get_str(yyjson_obj_get(item,"id"));
+    }
+    if (count) qsort(ids,count,sizeof(*ids),string_pointer_cmp);
+    cb_state_status status=CB_STATE_VALID;
+    for (size_t i=1;i<count;++i) if (!strcmp(ids[i-1],ids[i])) { status=CB_STATE_INVALID; break; }
+    free(ids); return status;
+}
 cb_state_status cb_state_validate(yyjson_val *const *boards,size_t bn,
                                   yyjson_val *const *cards,size_t cn)
 {
@@ -91,7 +131,7 @@ cb_state_status cb_state_validate(yyjson_val *const *boards,size_t bn,
     for (size_t i=1;i<cn;++i) if (!card_number_cmp(&c[i-1],&c[i])) goto done;
     if (cn) qsort(c,cn,sizeof(*c),card_position_cmp);
     for (size_t i=1;i<cn;++i) if (!card_position_cmp(&c[i-1],&c[i])) goto done;
-    status=CB_STATE_VALID;
+    status=unique_entity_ids(boards,bn,cards,cn);
 done:
     free(b); free(prefix); free(c); return status;
 }

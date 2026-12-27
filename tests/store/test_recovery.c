@@ -60,5 +60,19 @@ int main(void)
     assert(fs->unlink(fs->ctx,"journal/000000000003.log")==CB_FS_OK);
     assert(fs->sync_dir(fs->ctx,"journal")==CB_FS_OK); count=0;
     assert(cb_recover_journal(fs,0,visit,&count,&result)==CB_READER_OK && result.last_sequence==1);
+    /* A valid checksum never excuses an invalid transaction schema. */
+    assert(fs->open(fs->ctx,"journal/000000000002.log",CB_FS_CREATE_EXCLUSIVE,&h)==CB_FS_OK);
+    unsigned char frame[128]; size_t written;
+    assert(cb_journal_header_encode(header,2,2)==CB_JOURNAL_OK);
+    assert(fs->write(fs->ctx,h,header,sizeof(header),&n)==CB_FS_OK && n==sizeof(header));
+    assert(cb_journal_record_encode(frame,sizeof(frame),2,"{}",2,&written)==CB_JOURNAL_OK);
+    assert(fs->write(fs->ctx,h,frame,written,&n)==CB_FS_OK && n==written);
+    assert(fs->flush(fs->ctx,h)==CB_FS_OK && fs->close(fs->ctx,h)==CB_FS_OK);
+    assert(fs->sync_dir(fs->ctx,"journal")==CB_FS_OK);
+    count=0; assert(cb_recover_journal(fs,0,visit,&count,&result)==CB_READER_CORRUPT);
+    assert(fs->open(fs->ctx,"journal/000000000002.log",CB_FS_READ,&h)==CB_FS_OK);
+    assert(fs->seek(fs->ctx,h,CB_JOURNAL_HEADER_SIZE)==CB_FS_OK);
+    assert(fs->read(fs->ctx,h,frame,sizeof(frame),&n)==CB_FS_OK && n==written);
+    assert(fs->close(fs->ctx,h)==CB_FS_OK);
     cb_sim_fs_destroy(sim); return 0;
 }
