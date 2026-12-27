@@ -84,7 +84,7 @@ static cb_fs_status sim_open(void *v,const char *path,cb_fs_open_mode mode,cb_fs
         if (!parent_exists(s,path)) return CB_FS_NOT_FOUND;
         int e=unused_entry(s->live), inode=new_inode(s,0);
         if (e<0 || inode<0) return CB_FS_IO;
-        s->live[e].used=1; s->live[e].inode=inode; strcpy(s->live[e].path,path); i=e;
+        s->live[e].used=1; s->live[e].inode=inode; memcpy(s->live[e].path,path,strlen(path)+1); i=e;
     }
     if (s->nodes[s->live[i].inode].directory) return CB_FS_INVALID;
     return new_handle(s,s->live[i].inode,0,out);
@@ -149,7 +149,7 @@ static cb_fs_status sim_mkdir(void *v,const char *path)
     if (!parent_exists(s,path)) return CB_FS_NOT_FOUND;
     int e=unused_entry(s->live), inode=new_inode(s,1);
     if (e<0 || inode<0) return CB_FS_IO;
-    s->live[e].used=1; s->live[e].inode=inode; strcpy(s->live[e].path,path); return CB_FS_OK;
+    s->live[e].used=1; s->live[e].inode=inode; memcpy(s->live[e].path,path,strlen(path)+1); return CB_FS_OK;
 }
 static int valid_directory(cb_sim_fs *s,const char *path)
 {
@@ -189,7 +189,7 @@ static cb_fs_status sim_replace(void *v,const char *from,const char *to)
     if (s->nodes[s->live[f].inode].directory || (t>=0 && s->nodes[s->live[t].inode].directory)) return CB_FS_INVALID;
     if (f==t) return CB_FS_OK;
     if (t>=0) s->live[t].used=0;
-    strcpy(s->live[f].path,to); return CB_FS_OK;
+    memcpy(s->live[f].path,to,strlen(to)+1); return CB_FS_OK;
 }
 static cb_fs_status remove_entry(cb_sim_fs *s,const char *path,int directory)
 {
@@ -212,7 +212,7 @@ static cb_fs_status sim_lock(void *v,const char *path,cb_fs_handle *out)
     if (i<0) {
         if (!parent_exists(s,path)) return CB_FS_NOT_FOUND;
         int e=unused_entry(s->live), inode=new_inode(s,0); if (e<0 || inode<0) return CB_FS_IO;
-        s->live[e].used=1; s->live[e].inode=inode; strcpy(s->live[e].path,path); i=e;
+        s->live[e].used=1; s->live[e].inode=inode; memcpy(s->live[e].path,path,strlen(path)+1); i=e;
     }
     int inode=s->live[i].inode;
     if (s->nodes[inode].directory) return CB_FS_INVALID;
