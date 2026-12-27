@@ -31,6 +31,9 @@ typedef struct cb_domain_inputs {
     char timestamp[21]; /* 20-character UTC timestamp and terminator */
     int has_timestamp;
 } cb_domain_inputs;
+/* A missing value yields CB_PLAN_INPUT_REQUIRED and identifies the input; the
+ * caller can supply it and repeat against the same view. Other errors leave
+ * needed as CB_DOMAIN_NOTHING. A successful plan owns all resulting images. */
 typedef enum cb_domain_needed { CB_DOMAIN_NOTHING, CB_DOMAIN_ID, CB_DOMAIN_TIME } cb_domain_needed;
 cb_plan_status cb_domain_plan_command(const cb_domain_view *,const cb_command *,
     const cb_domain_inputs *,cb_domain_needed *,cb_domain_plan **,uint64_t *actual);

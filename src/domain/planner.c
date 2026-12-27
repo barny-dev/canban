@@ -873,5 +873,6 @@ cb_plan_status cb_domain_plan_command(const cb_domain_view *v,const cb_command *
     default: s=CB_PLAN_INVALID; break;
     }
     *needed=values.needed;
+    if (s==CB_PLAN_IO && values.needed!=CB_DOMAIN_NOTHING) return CB_PLAN_INPUT_REQUIRED;
     return s;
 }

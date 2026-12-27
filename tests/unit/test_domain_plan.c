@@ -21,7 +21,7 @@ int main(void)
     command.as.board_create.prefix=SLICE("CB"); command.as.board_create.name=SLICE("Board");
     command.as.board_create.description=SLICE("");
     cb_domain_plan *first=NULL,*second=NULL;
-    assert(cb_domain_plan_command(&v,&command,&in,&need,&first,&actual)==CB_PLAN_IO && need==CB_DOMAIN_ID && !first);
+    assert(cb_domain_plan_command(&v,&command,&in,&need,&first,&actual)==CB_PLAN_INPUT_REQUIRED && need==CB_DOMAIN_ID && !first);
     in.random_bytes=ids; in.id_count=4;
     assert(cb_domain_plan_command(&v,&command,&in,&need,&first,&actual)==CB_PLAN_OK && need==CB_DOMAIN_NOTHING);
     assert(cb_domain_plan_command(&v,&command,&in,&need,&second,&actual)==CB_PLAN_OK && need==CB_DOMAIN_NOTHING);
@@ -47,7 +47,7 @@ int main(void)
     assert(cb_domain_plan_command(&existing,&command,&in,&need,&first,&actual)==CB_PLAN_OK && first->no_op && need==CB_DOMAIN_NOTHING);
     cb_domain_plan_destroy(first); first=NULL;
     cb_slice renamed=SLICE("New"); command.as.card_update.title=&renamed;
-    assert(cb_domain_plan_command(&existing,&command,&in,&need,&first,&actual)==CB_PLAN_IO && need==CB_DOMAIN_TIME && !first);
+    assert(cb_domain_plan_command(&existing,&command,&in,&need,&first,&actual)==CB_PLAN_INPUT_REQUIRED && need==CB_DOMAIN_TIME && !first);
     memcpy(in.timestamp,"2026-12-27T00:00:01Z",21); in.has_timestamp=1;
     assert(cb_domain_plan_command(&existing,&command,&in,&need,&first,&actual)==CB_PLAN_OK && first->change_count==1 && first->changes[0].is_card);
     cb_domain_plan_destroy(first); first=NULL;
