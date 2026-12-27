@@ -5,7 +5,7 @@
 #include <stdint.h>
 
 typedef enum cb_reader_status {
-    CB_READER_OK, CB_READER_TORN, CB_READER_CORRUPT, CB_READER_IO,
+    CB_READER_OK, CB_READER_TORN, CB_READER_FINAL_CHECKSUM, CB_READER_CORRUPT, CB_READER_IO,
     CB_READER_NO_MEMORY, CB_READER_INVALID
 } cb_reader_status;
 typedef cb_reader_status (*cb_reader_visit)(void *, uint64_t, const void *, size_t);

@@ -46,7 +46,28 @@ cb_reader_status cb_journal_read(cb_fs *fs, cb_fs_handle h, cb_reader_visit visi
         memcpy(buffer,prefix,sizeof(prefix));
         s=read_exact(fs,h,buffer+sizeof(prefix),size-sizeof(prefix),&got);
         if (s) { free(buffer); return s; }
-        if (got < size-sizeof(prefix)) { free(buffer); return CB_READER_TORN; }
+        if (got < size-sizeof(prefix)) {
+            /* A damaged length can otherwise hide a complete later record.
+             * Look only for evidence; never resume after the damaged frame. */
+            size_t available=sizeof(prefix)+got;
+            for (size_t i=sizeof(prefix); i+CB_JOURNAL_RECORD_OVERHEAD<=available; ++i) {
+                if (memcmp(buffer+i,"CBTX",4)) continue;
+                cb_journal_record later;
+                if (cb_journal_record_decode(buffer+i,available-i,&later)==CB_JOURNAL_OK &&
+                    later.sequence>out->last_sequence+1) {
+                    free(buffer); return CB_READER_CORRUPT;
+                }
+            }
+            free(buffer); return CB_READER_TORN;
+        }
+        uint32_t stored=(uint32_t)buffer[size-4] | (uint32_t)buffer[size-3]<<8 |
+                        (uint32_t)buffer[size-2]<<16 | (uint32_t)buffer[size-1]<<24;
+        if (stored != cb_crc32c(buffer,size-4)) {
+            unsigned char extra; size_t extra_count=0;
+            s=read_exact(fs,h,&extra,1,&extra_count); free(buffer);
+            if (s) return s;
+            return extra_count ? CB_READER_CORRUPT : CB_READER_FINAL_CHECKSUM;
+        }
         cb_journal_record record;
         if (cb_journal_record_decode(buffer,size,&record) != CB_JOURNAL_OK ||
             out->last_sequence == CB_JOURNAL_MAX_SEQUENCE || record.sequence != out->last_sequence+1) {

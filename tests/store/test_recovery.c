@@ -1,0 +1,61 @@
+#include "sim_fs.h"
+#include "bootstrap.h"
+#include "journal_writer.h"
+#include "recovery.h"
+#include "canban/journal.h"
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#include <assert.h>
+#include <string.h>
+static cb_fs_status random_id(void *ctx,unsigned char *out,size_t n)
+{ (void)ctx; memset(out,1,n); return CB_FS_OK; }
+static cb_reader_status visit(void *ctx,uint64_t seq,const void *payload,size_t n)
+{ unsigned *count=ctx; ++*count; assert(seq==*count && n==2 && !memcmp(payload,"{}",2)); return CB_READER_OK; }
+int main(void)
+{
+    cb_sim_fs *sim=cb_sim_fs_create(); assert(sim); cb_fs *fs=cb_sim_fs_interface(sim);
+    cb_fs_handle lock,h; size_t n; uint64_t sequence;
+    assert(cb_bootstrap_create(fs,random_id,NULL,&lock)==CB_FS_OK);
+    assert(fs->open(fs->ctx,"journal/000000000001.log",CB_FS_READ_WRITE,&h)==CB_FS_OK);
+    assert(fs->seek(fs->ctx,h,CB_JOURNAL_HEADER_SIZE)==CB_FS_OK);
+    cb_journal_writer writer; assert(cb_writer_init(&writer,fs,h,1,0,CB_JOURNAL_HEADER_SIZE)==CB_WRITER_OK);
+    assert(cb_writer_append(&writer,"{}",2,&sequence)==CB_WRITER_OK && sequence==1);
+    assert(cb_writer_append(&writer,"{}",2,&sequence)==CB_WRITER_OK && sequence==2);
+    assert(cb_writer_close(&writer)==CB_WRITER_OK);
+    cb_sim_fs_crash(sim); cb_recovery_result result; unsigned count=0;
+    assert(cb_recover_journal(fs,0,visit,&count,&result)==CB_READER_OK && count==2 && result.last_sequence==2);
+    /* A damaged length must not hide a complete later record. */
+    assert(fs->open(fs->ctx,"journal/000000000001.log",CB_FS_READ_WRITE,&h)==CB_FS_OK);
+    assert(fs->seek(fs->ctx,h,CB_JOURNAL_HEADER_SIZE+4)==CB_FS_OK);
+    unsigned char bad=200;
+    assert(fs->write(fs->ctx,h,&bad,1,&n)==CB_FS_OK && n==1);
+    assert(fs->flush(fs->ctx,h)==CB_FS_OK && fs->close(fs->ctx,h)==CB_FS_OK);
+    count=0; assert(cb_recover_journal(fs,0,visit,&count,&result)==CB_READER_CORRUPT);
+    assert(fs->open(fs->ctx,"journal/000000000001.log",CB_FS_READ_WRITE,&h)==CB_FS_OK);
+    assert(fs->seek(fs->ctx,h,CB_JOURNAL_HEADER_SIZE+4)==CB_FS_OK);
+    unsigned char good=2;
+    assert(fs->write(fs->ctx,h,&good,1,&n)==CB_FS_OK && n==1);
+    assert(fs->flush(fs->ctx,h)==CB_FS_OK && fs->close(fs->ctx,h)==CB_FS_OK);
+    count=0; assert(cb_recover_journal(fs,0,visit,&count,&result)==CB_READER_OK && count==2);
+    /* Corruption of the complete final checksum is a recoverable torn tail. */
+    assert(fs->open(fs->ctx,"journal/000000000001.log",CB_FS_READ_WRITE,&h)==CB_FS_OK);
+    assert(fs->seek(fs->ctx,h,result.active_size-1)==CB_FS_OK);
+    assert(fs->write(fs->ctx,h,"x",1,&n)==CB_FS_OK && n==1);
+    assert(fs->flush(fs->ctx,h)==CB_FS_OK && fs->close(fs->ctx,h)==CB_FS_OK);
+    count=0; assert(cb_recover_journal(fs,0,visit,&count,&result)==CB_READER_OK && count==1 && result.last_sequence==1);
+    cb_sim_fs_crash(sim); count=0;
+    assert(cb_recover_journal(fs,0,visit,&count,&result)==CB_READER_OK && count==1);
+    /* A surviving later segment proves the absence of the intermediate one. */
+    assert(fs->open(fs->ctx,"journal/000000000003.log",CB_FS_CREATE_EXCLUSIVE,&h)==CB_FS_OK);
+    unsigned char header[CB_JOURNAL_HEADER_SIZE]; assert(cb_journal_header_encode(header,3,3)==CB_JOURNAL_OK);
+    assert(fs->write(fs->ctx,h,header,sizeof(header),&n)==CB_FS_OK && n==sizeof(header));
+    assert(fs->flush(fs->ctx,h)==CB_FS_OK && fs->close(fs->ctx,h)==CB_FS_OK);
+    assert(fs->sync_dir(fs->ctx,"journal")==CB_FS_OK);
+    count=0; assert(cb_recover_journal(fs,0,visit,&count,&result)==CB_READER_CORRUPT);
+    /* A whole absent suffix leaves no observable gap and is outside the model. */
+    assert(fs->unlink(fs->ctx,"journal/000000000003.log")==CB_FS_OK);
+    assert(fs->sync_dir(fs->ctx,"journal")==CB_FS_OK); count=0;
+    assert(cb_recover_journal(fs,0,visit,&count,&result)==CB_READER_OK && result.last_sequence==1);
+    cb_sim_fs_destroy(sim); return 0;
+}
