@@ -12,7 +12,7 @@ static cb_fs_status random_id(void *ctx,unsigned char *out,size_t n)
 static void publish(void *ctx,uint64_t seq) { *(uint64_t *)ctx=seq; }
 int main(void)
 {
-    const char *json="{\"changes\":[{\"type\":\"board\",\"action\":\"put\",\"board_id\":\"0123456789abcdef0123456789abcdef\",\"image\":{}}]}";
+    const char *json="{\"changes\":[{\"type\":\"board\",\"action\":\"put\",\"board_id\":\"0123456789abcdef0123456789abcdef\",\"image\":{\"id\":\"0123456789abcdef0123456789abcdef\",\"prefix\":\"CB\",\"name\":\"Board\",\"description\":\"\",\"revision\":1,\"next_card_number\":1,\"columns\":[{\"id\":\"0123456789abcdef0123456789abcdee\",\"name\":\"Backlog\"}],\"labels\":[]}}]}";
     cb_sim_fs *sim=cb_sim_fs_create(); assert(sim); cb_fs *fs=cb_sim_fs_interface(sim);
     cb_fs_handle lock,h; assert(cb_bootstrap_create(fs,random_id,NULL,&lock)==CB_FS_OK);
     assert(fs->open(fs->ctx,"journal/000000000001.log",CB_FS_READ_WRITE,&h)==CB_FS_OK);

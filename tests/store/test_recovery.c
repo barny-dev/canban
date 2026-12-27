@@ -8,10 +8,11 @@
 #endif
 #include <assert.h>
 #include <string.h>
+static const char *valid_payload="{\"changes\":[{\"type\":\"board\",\"action\":\"put\",\"board_id\":\"0123456789abcdef0123456789abcdef\",\"image\":{\"id\":\"0123456789abcdef0123456789abcdef\",\"prefix\":\"CB\",\"name\":\"Board\",\"description\":\"\",\"revision\":1,\"next_card_number\":1,\"columns\":[{\"id\":\"0123456789abcdef0123456789abcdee\",\"name\":\"Backlog\"}],\"labels\":[]}}]}";
 static cb_fs_status random_id(void *ctx,unsigned char *out,size_t n)
 { (void)ctx; memset(out,1,n); return CB_FS_OK; }
 static cb_reader_status visit(void *ctx,uint64_t seq,const void *payload,size_t n)
-{ unsigned *count=ctx; ++*count; assert(seq==*count && n==2 && !memcmp(payload,"{}",2)); return CB_READER_OK; }
+{ unsigned *count=ctx; ++*count; assert(seq==*count && n==strlen(valid_payload) && !memcmp(payload,valid_payload,n)); return CB_READER_OK; }
 int main(void)
 {
     cb_sim_fs *sim=cb_sim_fs_create(); assert(sim); cb_fs *fs=cb_sim_fs_interface(sim);
@@ -20,21 +21,21 @@ int main(void)
     assert(fs->open(fs->ctx,"journal/000000000001.log",CB_FS_READ_WRITE,&h)==CB_FS_OK);
     assert(fs->seek(fs->ctx,h,CB_JOURNAL_HEADER_SIZE)==CB_FS_OK);
     cb_journal_writer writer; assert(cb_writer_init(&writer,fs,h,1,0,CB_JOURNAL_HEADER_SIZE)==CB_WRITER_OK);
-    assert(cb_writer_append(&writer,"{}",2,&sequence)==CB_WRITER_OK && sequence==1);
-    assert(cb_writer_append(&writer,"{}",2,&sequence)==CB_WRITER_OK && sequence==2);
+    assert(cb_writer_append(&writer,valid_payload,strlen(valid_payload),&sequence)==CB_WRITER_OK && sequence==1);
+    assert(cb_writer_append(&writer,valid_payload,strlen(valid_payload),&sequence)==CB_WRITER_OK && sequence==2);
     assert(cb_writer_close(&writer)==CB_WRITER_OK);
     cb_sim_fs_crash(sim); cb_recovery_result result; unsigned count=0;
     assert(cb_recover_journal(fs,0,visit,&count,&result)==CB_READER_OK && count==2 && result.last_sequence==2);
     /* A damaged length must not hide a complete later record. */
     assert(fs->open(fs->ctx,"journal/000000000001.log",CB_FS_READ_WRITE,&h)==CB_FS_OK);
-    assert(fs->seek(fs->ctx,h,CB_JOURNAL_HEADER_SIZE+4)==CB_FS_OK);
+    assert(fs->seek(fs->ctx,h,CB_JOURNAL_HEADER_SIZE+5)==CB_FS_OK);
     unsigned char bad=200;
     assert(fs->write(fs->ctx,h,&bad,1,&n)==CB_FS_OK && n==1);
     assert(fs->flush(fs->ctx,h)==CB_FS_OK && fs->close(fs->ctx,h)==CB_FS_OK);
     count=0; assert(cb_recover_journal(fs,0,visit,&count,&result)==CB_READER_CORRUPT);
     assert(fs->open(fs->ctx,"journal/000000000001.log",CB_FS_READ_WRITE,&h)==CB_FS_OK);
-    assert(fs->seek(fs->ctx,h,CB_JOURNAL_HEADER_SIZE+4)==CB_FS_OK);
-    unsigned char good=2;
+    assert(fs->seek(fs->ctx,h,CB_JOURNAL_HEADER_SIZE+5)==CB_FS_OK);
+    unsigned char good=(unsigned char)(strlen(valid_payload)>>8);
     assert(fs->write(fs->ctx,h,&good,1,&n)==CB_FS_OK && n==1);
     assert(fs->flush(fs->ctx,h)==CB_FS_OK && fs->close(fs->ctx,h)==CB_FS_OK);
     count=0; assert(cb_recover_journal(fs,0,visit,&count,&result)==CB_READER_OK && count==2);

@@ -1,5 +1,6 @@
 #include "change_codec.h"
 #include "validation.h"
+#include "entity.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -68,4 +69,14 @@ cb_change_status cb_changes_visit(const char *json,size_t size,cb_change_visitor
     result=CB_CHANGE_OK;
 done:
     free(sorted); free(changes); yyjson_doc_free(doc); return result;
+}
+
+cb_change_status cb_change_validate_image(void *ctx,const cb_change *change)
+{
+    (void)ctx;
+    if (!change) return CB_CHANGE_INVALID;
+    if (change->is_delete) return CB_CHANGE_OK;
+    int valid=change->is_card ? cb_entity_valid_card(change->image,change->board_id,change->card_id)
+                              : cb_entity_valid_board(change->image,change->board_id);
+    return valid ? CB_CHANGE_OK : CB_CHANGE_INVALID;
 }

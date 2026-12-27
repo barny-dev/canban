@@ -16,6 +16,7 @@ typedef struct cb_change {
 typedef cb_change_status (*cb_change_visitor)(void *, const cb_change *);
 /* Checks the transaction envelope and unique keys before invoking the visitor.
  * Image-specific fields and domain invariants are checked by the visitor. */
+cb_change_status cb_change_validate_image(void *ctx, const cb_change *change);
 cb_change_status cb_changes_visit(const char *json, size_t size,
                                   cb_change_visitor visitor, void *ctx);
 #endif

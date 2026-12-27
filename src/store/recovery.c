@@ -1,5 +1,6 @@
 #include "recovery.h"
 #include "canban/journal.h"
+#include "change_codec.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -30,6 +31,9 @@ typedef struct replay { uint64_t checkpoint, next; cb_reader_visit visit; void *
 static cb_reader_status apply(void *ctx,uint64_t seq,const void *data,size_t size)
 {
     replay *r=ctx;
+    cb_change_status valid=cb_changes_visit(data,size,cb_change_validate_image,NULL);
+    if (valid==CB_CHANGE_NO_MEMORY) return CB_READER_NO_MEMORY;
+    if (valid!=CB_CHANGE_OK) return CB_READER_CORRUPT;
     if (seq<=r->checkpoint) return CB_READER_OK;
     if (!r->next || seq!=r->next) return CB_READER_CORRUPT;
     cb_reader_status s=r->visit(r->ctx,seq,data,size);
