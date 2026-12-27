@@ -1,0 +1,18 @@
+#ifndef CANBAN_SIM_FS_H
+#define CANBAN_SIM_FS_H
+#include "canban/fs.h"
+#include <stddef.h>
+#include <stdint.h>
+
+typedef struct cb_sim_fs cb_sim_fs;
+/* Bounded deterministic simulator for tests. Synchronizing a file persists its
+ * contents; synchronizing a directory persists its immediate namespace. */
+cb_sim_fs *cb_sim_fs_create(void);
+void cb_sim_fs_destroy(cb_sim_fs *sim);
+cb_fs *cb_sim_fs_interface(cb_sim_fs *sim);
+void cb_sim_fs_crash(cb_sim_fs *sim);
+/* Fail one numbered subsequent operation before it takes effect; zero disables. */
+void cb_sim_fs_fail_after(cb_sim_fs *sim, size_t invocation);
+void cb_sim_fs_short_writes(cb_sim_fs *sim, size_t max_bytes);
+size_t cb_sim_fs_calls(const cb_sim_fs *sim);
+#endif
