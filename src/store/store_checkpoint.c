@@ -222,12 +222,13 @@ cb_status cb_store_poll(cb_store *s)
     if (s->degraded) return CB_IO_ERROR;
     if (s->core->writer.poisoned) return CB_OUTCOME_UNKNOWN;
     if (!s->dirty_transactions) return CB_OK;
+    if (s->dirty_transactions>=CB_CHECKPOINT_TRANSACTION_LIMIT) return cb_store_checkpoint(s);
     uint64_t now=0;
     if (s->options.monotonic(s->options.monotonic_ctx,&now)!=CB_FS_OK) return CB_IO_ERROR;
     /* A failed clock read at the clean-to-dirty transition or a clock that
      * moved backwards leaves the true deadline unknown. Checkpoint now. */
     if (!s->dirty_since_valid || now<s->dirty_since) return cb_store_checkpoint(s);
-    if (s->dirty_transactions>=CB_CHECKPOINT_TRANSACTION_LIMIT || now-s->dirty_since>=CB_CHECKPOINT_DELAY_SECONDS) return cb_store_checkpoint(s);
+    if (now-s->dirty_since>=CB_CHECKPOINT_DELAY_SECONDS) return cb_store_checkpoint(s);
     return CB_OK;
 }
 

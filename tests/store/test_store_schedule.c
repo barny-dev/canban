@@ -6,12 +6,12 @@
 #endif
 #include <assert.h>
 #include <string.h>
-typedef struct context { unsigned seed; uint64_t now; } context;
+typedef struct context { unsigned seed; uint64_t now; int fail_clock; } context;
 static cb_fs_status random_id(void *ctx,unsigned char *out,size_t n)
 { context *c=ctx; ++c->seed; memset(out,(int)(c->seed & 255),n); return CB_FS_OK; }
 static cb_fs_status clock_now(void *ctx,char out[21])
 { (void)ctx; memcpy(out,"2026-12-27T00:00:00Z",21); return CB_FS_OK; }
-static cb_fs_status monotonic(void *ctx,uint64_t *out) { *out=((context *)ctx)->now; return CB_FS_OK; }
+static cb_fs_status monotonic(void *ctx,uint64_t *out) { context *c=ctx; if (c->fail_clock) return CB_FS_IO; *out=c->now; return CB_FS_OK; }
 #define SLICE(s) (cb_slice){s,sizeof(s)-1}
 static uint64_t frontier(cb_fs *fs)
 {
@@ -25,7 +25,7 @@ static uint64_t frontier(cb_fs *fs)
 static void run(int by_count)
 {
     cb_sim_fs *sim=cb_sim_fs_create(); assert(sim); cb_fs *fs=cb_sim_fs_interface(sim);
-    context ctx={0,0}; cb_store_options opts={random_id,&ctx,clock_now,NULL,monotonic,&ctx}; cb_store *store=NULL;
+    context ctx={0,0,0}; cb_store_options opts={random_id,&ctx,clock_now,NULL,monotonic,&ctx}; cb_store *store=NULL;
     assert(cb_store_create(fs,&opts,&store)==CB_OK);
     int present; uint64_t deadline;
     assert(cb_store_maintenance_deadline(store,&present,&deadline)==CB_OK && !present);
@@ -62,10 +62,12 @@ static void run(int by_count)
         for (size_t i=0;i<99;++i) {
             memset(&command,0,sizeof(command)); command.kind=CB_BOARD_UPDATE; command.board_id=board;
             command.as.board_update.name=(i%2)?&a:&b;
+            if (i==98) ctx.fail_clock=1;
             assert(cb_store_execute(store,&command,&result)==CB_OK && result.maintenance_status==CB_OK);
             cb_commit_result_free(&result);
         }
         assert(frontier(fs)==100);
+        ctx.fail_clock=0;
         assert(cb_store_maintenance_deadline(store,&present,&deadline)==CB_OK && !present);
     }
     /* A subsequent dirty close must materialize the latest transaction. */
