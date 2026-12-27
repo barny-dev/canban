@@ -25,7 +25,7 @@ static size_t run(size_t failure)
     const char *dir="boards/01010101010101010101010101010101";
     cb_checkpoint_step steps[]={
         {CB_CHECKPOINT_MKDIR,"boards","boards/01010101010101010101010101010101",NULL,NULL,0},
-        {CB_CHECKPOINT_PUT,dir,"boards/01010101010101010101010101010101/board.json","boards/01010101010101010101010101010101/.tmp","image",5}
+        {CB_CHECKPOINT_PUT,dir,"boards/01010101010101010101010101010101/board.json","boards/01010101010101010101010101010101/.canban-tmp-0000000000000000000000000000000c","image",5}
     };
     cb_checkpoint_segment segments[]={{1,1}}; cb_manifest m={{0},2};
     memcpy(m.database_id,"01010101010101010101010101010101",33);
