@@ -45,7 +45,9 @@ static int parse_change(yyjson_val *v,cb_change *out)
 cb_change_status cb_changes_visit(const char *json,size_t size,cb_change_visitor visitor,void *ctx)
 {
     if (!json || !visitor) return CB_CHANGE_INVALID;
-    yyjson_doc *doc=yyjson_read(json,size,0); if (!doc) return CB_CHANGE_INVALID;
+    yyjson_read_err error;
+    yyjson_doc *doc=yyjson_read_opts((char *)(void *)json,size,0,NULL,&error);
+    if (!doc) return error.code==YYJSON_READ_ERROR_MEMORY_ALLOCATION?CB_CHANGE_NO_MEMORY:CB_CHANGE_INVALID;
     yyjson_val *root=yyjson_doc_get_root(doc), *array=NULL; cb_change *changes=NULL, *sorted=NULL;
     cb_change_status result=CB_CHANGE_INVALID;
     if (!yyjson_is_obj(root) || yyjson_obj_size(root)!=1) goto done;

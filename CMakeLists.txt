@@ -38,7 +38,7 @@ target_include_directories(cb_domain PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src/doma
 canban_project_options(cb_domain)
 
 add_library(cb_journal STATIC src/store/journal_codec.c src/store/journal_writer.c src/store/journal_reader.c)
-add_library(cb_store STATIC src/store/snapshot.c src/store/manifest.c src/store/bootstrap.c src/store/change_codec.c src/store/recovery.c src/store/commit.c src/store/checkpoint.c src/store/entity.c src/store/state_validation.c src/store/state.c src/store/snapshot_load.c src/store/store_open.c src/store/planner.c src/store/store.c src/store/store_checkpoint.c)
+add_library(cb_store STATIC src/store/snapshot.c src/store/manifest.c src/store/bootstrap.c src/store/change_codec.c src/store/recovery.c src/store/commit.c src/store/checkpoint.c src/store/entity.c src/store/state_validation.c src/store/state_index.c src/store/state.c src/store/snapshot_load.c src/store/store_open.c src/store/planner.c src/store/store.c src/store/store_checkpoint.c)
 target_include_directories(cb_store PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/store ${CMAKE_CURRENT_SOURCE_DIR}/src/domain)
 target_link_libraries(cb_store PUBLIC cb_platform PRIVATE cb_domain cb_journal yyjson)
 canban_project_options(cb_store)

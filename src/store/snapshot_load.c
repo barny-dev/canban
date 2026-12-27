@@ -42,8 +42,9 @@ static cb_load_status read_image(loader *l,const char *path,int card,const char 
     }
     if (l->fs->close(l->fs->ctx,h)!=CB_FS_OK && result==CB_LOAD_OK) result=CB_LOAD_IO;
     if (result==CB_LOAD_OK) {
-        yyjson_doc *doc=bytes?yyjson_read(bytes,len,0):NULL;
-        if (!doc) result=CB_LOAD_CORRUPT;
+        yyjson_read_err error={0};
+        yyjson_doc *doc=bytes?yyjson_read_opts(bytes,len,0,NULL,&error):NULL;
+        if (!doc) result=error.code==YYJSON_READ_ERROR_MEMORY_ALLOCATION?CB_LOAD_NO_MEMORY:CB_LOAD_CORRUPT;
         else {
             cb_state_status s=cb_state_insert_snapshot(l->state,card,l->board,card?id:NULL,yyjson_doc_get_root(doc));
             if (s!=CB_STATE_VALID) result=s==CB_STATE_NO_MEMORY?CB_LOAD_NO_MEMORY:CB_LOAD_CORRUPT;

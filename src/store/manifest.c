@@ -10,8 +10,9 @@ cb_manifest_status cb_manifest_decode(const char *json, size_t length, cb_manife
 {
     if (out) memset(out,0,sizeof(*out));
     if (!json || !out) return CB_MANIFEST_INVALID;
-    yyjson_doc *doc=yyjson_read(json,length,0);
-    if (!doc) return CB_MANIFEST_INVALID;
+    yyjson_read_err error;
+    yyjson_doc *doc=yyjson_read_opts((char *)(void *)json,length,0,NULL,&error);
+    if (!doc) return error.code==YYJSON_READ_ERROR_MEMORY_ALLOCATION?CB_MANIFEST_OUT_OF_MEMORY:CB_MANIFEST_INVALID;
     yyjson_val *root=yyjson_doc_get_root(doc);
     if (!yyjson_is_obj(root)) { yyjson_doc_free(doc); return CB_MANIFEST_INVALID; }
     unsigned seen=0; uint64_t version=0, seq=0; char id[33]={0};

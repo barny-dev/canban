@@ -1,4 +1,5 @@
 #include "state_validation.h"
+#include "state.h"
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -14,6 +15,16 @@ int main(void)
     yyjson_doc *bd=read_doc(b),*cd=read_doc(c),*cd2=read_doc(c2);
     yyjson_val *boards[]={yyjson_doc_get_root(bd)};
     yyjson_val *cards[]={yyjson_doc_get_root(cd),yyjson_doc_get_root(cd2)};
+    cb_state *state=cb_state_create(); assert(state);
+    assert(cb_state_insert_snapshot(state,0,"00000000000000000000000000000001",NULL,boards[0])==CB_STATE_VALID);
+    assert(cb_state_insert_snapshot(state,1,"00000000000000000000000000000001","00000000000000000000000000000002",cards[0])==CB_STATE_VALID);
+    assert(cb_state_validate_all(state)==CB_STATE_VALID);
+    assert(cb_state_find_prefix(state,"cb") && cb_state_find_reference(state,"cB",1));
+    assert(cb_state_find_board(state,"00000000000000000000000000000001"));
+    assert(cb_state_find_card(state,"00000000000000000000000000000002"));
+    assert(cb_state_ordered_board(state,0) && cb_state_ordered_card(state,0));
+    assert(!cb_state_find_reference(state,"CB",2));
+    cb_state_destroy(state);
     assert(cb_state_validate(NULL,0,NULL,0)==CB_STATE_VALID);
     assert(cb_state_validate(boards,1,cards,1)==CB_STATE_VALID);
     assert(cb_state_validate(boards,1,cards,2)==CB_STATE_INVALID); /* WIP limit */

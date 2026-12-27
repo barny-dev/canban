@@ -1,4 +1,5 @@
 #include "state.h"
+#include "state_index.h"
 #include "entity.h"
 #include "validation.h"
 #include <stdlib.h>
@@ -7,7 +8,7 @@
 typedef struct shared_image { yyjson_doc *doc; size_t refs; } shared_image;
 typedef struct entry { char board[33], card[33]; shared_image *value; } entry;
 typedef struct collection { entry *items; size_t len,capacity; } collection;
-struct cb_state { collection boards,cards; };
+struct cb_state { collection boards,cards; cb_state_index *index; };
 cb_state *cb_state_create(void) { return calloc(1,sizeof(cb_state)); }
 static void release(shared_image *value)
 { if (value && --value->refs==0) { yyjson_doc_free(value->doc); free(value); } }
@@ -35,7 +36,7 @@ cb_state *cb_state_clone(const cb_state *state)
     return copy;
 }
 void cb_state_destroy(cb_state *s)
-{ if (s) { free_collection(&s->boards); free_collection(&s->cards); free(s); } }
+{ if (s) { cb_state_index_free(s->index); free_collection(&s->boards); free_collection(&s->cards); free(s); } }
 static size_t find(const collection *c,const char *id,int is_card)
 {
     for (size_t i=0;i<c->len;++i) if (!strcmp(is_card?c->items[i].card:c->items[i].board,id)) return i;
@@ -63,6 +64,7 @@ cb_state_status cb_state_put(cb_state *s,int card,const char *board,const char *
         c->items=grown; c->capacity=cap;
     }
     if (index<c->len && card && strcmp(c->items[index].board,board)) { release(value); return CB_STATE_INVALID; }
+    cb_state_index_free(s->index); s->index=NULL;
     if (index<c->len) release(c->items[index].value); else ++c->len;
     entry *e=&c->items[index]; memcpy(e->board,board,33);
     if (card) memcpy(e->card,id,33); else e->card[0]='\0';
@@ -82,6 +84,7 @@ cb_state_status cb_state_delete(cb_state *s,int card,const char *board,const cha
     collection *c=card?&s->cards:&s->boards; size_t index=find(c,card?id:board,card);
     if (index==c->len) return CB_STATE_VALID;
     if (card && strcmp(c->items[index].board,board)) return CB_STATE_INVALID;
+    cb_state_index_free(s->index); s->index=NULL;
     release(c->items[index].value); c->items[index]=c->items[--c->len]; return CB_STATE_VALID;
 }
 static cb_change_status apply(void *ctx,const cb_change *change)
@@ -96,7 +99,7 @@ cb_state_status cb_state_apply_json(cb_state *state,const char *json,size_t size
     cb_change_status s=cb_changes_visit(json,size,apply,state);
     return s==CB_CHANGE_OK?CB_STATE_VALID:s==CB_CHANGE_NO_MEMORY?CB_STATE_NO_MEMORY:CB_STATE_INVALID;
 }
-cb_state_status cb_state_validate_all(const cb_state *state)
+cb_state_status cb_state_validate_all(cb_state *state)
 {
     if (!state) return CB_STATE_INVALID;
     size_t bn=state->boards.len,cn=state->cards.len;
@@ -106,7 +109,13 @@ cb_state_status cb_state_validate_all(const cb_state *state)
     for (size_t i=0;i<bn;++i) boards[i]=yyjson_doc_get_root(state->boards.items[i].value->doc);
     for (size_t i=0;i<cn;++i) cards[i]=yyjson_doc_get_root(state->cards.items[i].value->doc);
     cb_state_status result=cb_state_validate(boards,bn,cards,cn);
-    free(boards); free(cards); return result;
+    free(boards); free(cards);
+    if (result==CB_STATE_VALID) {
+        cb_state_index *index=cb_state_index_build(state);
+        if (!index) return CB_STATE_NO_MEMORY;
+        cb_state_index_free(state->index); state->index=index;
+    }
+    return result;
 }
 size_t cb_state_board_count(const cb_state *s) { return s?s->boards.len:0; }
 size_t cb_state_card_count(const cb_state *s) { return s?s->cards.len:0; }
@@ -114,3 +123,24 @@ yyjson_val *cb_state_board_at(const cb_state *s,size_t i)
 { return s && i<s->boards.len?yyjson_doc_get_root(s->boards.items[i].value->doc):NULL; }
 yyjson_val *cb_state_card_at(const cb_state *s,size_t i)
 { return s && i<s->cards.len?yyjson_doc_get_root(s->cards.items[i].value->doc):NULL; }
+
+yyjson_val *cb_state_find_board(const cb_state *s,const char *id)
+{
+    if (!s || !id) return NULL;
+    size_t i=s->index?cb_index_board_id(s->index,id):find(&s->boards,id,0);
+    return i<s->boards.len?cb_state_board_at(s,i):NULL;
+}
+yyjson_val *cb_state_find_card(const cb_state *s,const char *id)
+{
+    if (!s || !id) return NULL;
+    size_t i=s->index?cb_index_card_id(s->index,id):find(&s->cards,id,1);
+    return i<s->cards.len?cb_state_card_at(s,i):NULL;
+}
+yyjson_val *cb_state_find_prefix(const cb_state *s,const char *prefix)
+{ size_t i=s&&s->index?cb_index_board_prefix(s->index,prefix):SIZE_MAX; return i<SIZE_MAX?cb_state_board_at(s,i):NULL; }
+yyjson_val *cb_state_find_reference(const cb_state *s,const char *prefix,uint64_t number)
+{ size_t i=s&&s->index?cb_index_card_reference(s->index,prefix,number):SIZE_MAX; return i<SIZE_MAX?cb_state_card_at(s,i):NULL; }
+yyjson_val *cb_state_ordered_board(const cb_state *s,size_t position)
+{ size_t i=s&&s->index?cb_index_board_order(s->index,position):SIZE_MAX; return i<SIZE_MAX?cb_state_board_at(s,i):NULL; }
+yyjson_val *cb_state_ordered_card(const cb_state *s,size_t position)
+{ size_t i=s&&s->index?cb_index_card_order(s->index,position):SIZE_MAX; return i<SIZE_MAX?cb_state_card_at(s,i):NULL; }

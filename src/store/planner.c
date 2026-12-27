@@ -14,13 +14,7 @@ static int read_clock(cb_clock_fn clock,void *ctx,char now[21]);
 static int later_timestamp(const char now[21],yyjson_val *card,char out[31]);
 typedef struct builder { yyjson_mut_doc *doc; yyjson_mut_val *changes; } builder;
 static yyjson_val *find_board(const cb_state *state,const char *id)
-{
-    for (size_t i=0;i<cb_state_board_count(state);++i) {
-        yyjson_val *v=cb_state_board_at(state,i);
-        if (!strcmp(yyjson_get_str(yyjson_obj_get(v,"id")),id)) return v;
-    }
-    return NULL;
-}
+{ return cb_state_find_board(state,id); }
 static int valid_id(const char *id) { return id && strlen(id)==32 && cb_valid_id(id,32); }
 static int id_used(const cb_state *s,const char *id)
 {
@@ -555,13 +549,7 @@ cb_plan_status cb_plan_card_create(const cb_store_core *store,cb_random_fn rando
 }
 
 static yyjson_val *find_card(const cb_state *state,const char *id)
-{
-    for (size_t i=0;i<cb_state_card_count(state);++i) {
-        yyjson_val *card=cb_state_card_at(state,i);
-        if (!strcmp(yyjson_get_str(yyjson_obj_get(card,"id")),id)) return card;
-    }
-    return NULL;
-}
+{ return cb_state_find_card(state,id); }
 static cb_plan_status card_target(const cb_store_core *store,const char *id,cb_expected_revision expected,
                                    cb_plan **out,uint64_t *actual,yyjson_val **card)
 {
@@ -807,10 +795,13 @@ const char *cb_plan_primary_id(const cb_plan *p) { return p?p->primary:NULL; }
 const cb_state *cb_plan_result_state(const cb_plan *p,const cb_store_core *store)
 { return p && p->candidate?p->candidate:store?store->state:NULL; }
 
-static yyjson_doc *read_config(const cb_slice *config)
+static yyjson_doc *read_config(const cb_slice *config,cb_plan_status *status)
 {
+    *status=CB_PLAN_INVALID;
     if (!config || !config->data || config->length>CB_JOURNAL_MAX_PAYLOAD) return NULL;
-    yyjson_doc *doc=yyjson_read(config->data,config->length,0);
+    yyjson_read_err error;
+    yyjson_doc *doc=yyjson_read_opts((char *)(void *)config->data,config->length,0,NULL,&error);
+    if (!doc && error.code==YYJSON_READ_ERROR_MEMORY_ALLOCATION) *status=CB_PLAN_NO_MEMORY;
     if (doc && !cb_entity_valid_config(yyjson_doc_get_root(doc))) { yyjson_doc_free(doc); return NULL; }
     return doc;
 }
@@ -820,7 +811,7 @@ cb_plan_status cb_plan_board_create_with_config(const cb_store_core *store,cb_ra
     if (out) *out=NULL;
     if (!config) return cb_plan_board_create(store,random,ctx,prefix,name,description,out);
     if (!out) return CB_PLAN_INVALID;
-    yyjson_doc *settings=read_config(config); if (!settings) return CB_PLAN_INVALID;
+    cb_plan_status parsed; yyjson_doc *settings=read_config(config,&parsed); if (!settings) return parsed;
     cb_plan *initial=NULL; cb_plan_status status=cb_plan_board_create(store,random,ctx,prefix,name,description,&initial);
     if (status!=CB_PLAN_OK) { yyjson_doc_free(settings); return status; }
     yyjson_doc *source=yyjson_read(initial->payload,initial->size,0);
@@ -846,8 +837,8 @@ cb_plan_status cb_plan_board_update_with_config(const cb_store_core *store,const
     if (status!=CB_PLAN_OK) return status;
     if (config.present!=1 || (name && !cb_valid_text(name->data,name->length,512,0,0)) ||
         (description && !cb_valid_text(description->data,description->length,256u*1024u,1,1))) return CB_PLAN_INVALID;
-    yyjson_doc *settings=config.value?read_config(config.value):NULL;
-    if (config.value && !settings) return CB_PLAN_INVALID;
+    cb_plan_status parsed=CB_PLAN_INVALID; yyjson_doc *settings=config.value?read_config(config.value,&parsed):NULL;
+    if (config.value && !settings) return parsed;
     yyjson_val *old=yyjson_obj_get(board,"config"),*value=settings?yyjson_doc_get_root(settings):NULL;
     int same=value ? (old && yyjson_equals(old,value)) : (!old || yyjson_is_null(old));
     int changed=!same || (name && !equal_slice(yyjson_obj_get(board,"name"),*name)) ||

@@ -19,7 +19,13 @@ cb_state_status cb_state_put(cb_state *state, int is_card, const char *board_id,
 cb_state_status cb_state_delete(cb_state *state, int is_card, const char *board_id,
                                  const char *card_id);
 cb_state_status cb_state_apply_json(cb_state *state, const char *json, size_t size);
-cb_state_status cb_state_validate_all(const cb_state *state);
+cb_state_status cb_state_validate_all(cb_state *state);
+yyjson_val *cb_state_find_board(const cb_state *,const char *id);
+yyjson_val *cb_state_find_card(const cb_state *,const char *id);
+yyjson_val *cb_state_find_prefix(const cb_state *,const char *prefix);
+yyjson_val *cb_state_find_reference(const cb_state *,const char *prefix,uint64_t number);
+yyjson_val *cb_state_ordered_board(const cb_state *,size_t index);
+yyjson_val *cb_state_ordered_card(const cb_state *,size_t index);
 size_t cb_state_board_count(const cb_state *state);
 size_t cb_state_card_count(const cb_state *state);
 /* Returned images are borrowed, invalid after any modification or destruction. */

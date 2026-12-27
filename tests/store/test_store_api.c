@@ -32,7 +32,10 @@ int main(void)
     command.expected=(cb_expected_revision){1,1}; command.as.board_update.config_json=(cb_optional_text_update){1,&config};
     assert(cb_store_execute(store,&command,&result)==CB_OK && result.no_op && result.sequence==1); cb_commit_result_free(&result);
     cb_slice invalid=SLICE("{\"x\":1,\"x\":2}"); command.as.board_update.config_json.value=&invalid;
-    assert(cb_store_execute(store,&command,&result)==CB_INVALID_ARGUMENT);
+    cb_sim_fs_fail_after(sim,0);
+    assert(cb_store_execute(store,&command,&result)==CB_INVALID_ARGUMENT && cb_sim_fs_calls(sim)==0);
+    command.expected.value=99;
+    assert(cb_store_execute(store,&command,&result)==CB_CONFLICT && result.actual_revision==1 && cb_sim_fs_calls(sim)==0);
     memset(&command,0,sizeof(command)); command.kind=CB_CARD_CREATE; command.board_id=board;
     command.as.card_create.column_id=column; command.as.card_create.title=SLICE("Alpha task"); command.as.card_create.description=SLICE("description");
     assert(cb_store_execute(store,&command,&result)==CB_OK && result.sequence==2);

@@ -127,12 +127,7 @@ static int card_row_cmp(const void *a,const void *b)
     return strcmp(x->id,y->id);
 }
 static yyjson_val *lookup_board(const cb_state *state,const char *id)
-{
-    for (size_t i=0;i<cb_state_board_count(state);++i) {
-        yyjson_val *v=cb_state_board_at(state,i); if (yyjson_equals_str(yyjson_obj_get(v,"id"),id)) return v;
-    }
-    return NULL;
-}
+{ return cb_state_find_board(state,id); }
 static int contains(yyjson_val *v,const cb_slice *needle)
 {
     if (!needle) return 1;
