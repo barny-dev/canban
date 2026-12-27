@@ -1,6 +1,6 @@
 # canban
 
-canban is a planned local-first, filesystem-backed Kanban application in C11, with a daemon and TUI, CLI, MCP and HTTP interfaces. Stage 00 provides build and test infrastructure only. `canban` and `canband` currently accept only `--version`; all other invocations fail with a message.
+canban is a planned local-first, filesystem-backed Kanban application in C11, with a daemon and TUI, CLI, MCP and HTTP interfaces. The standalone database library is in development. `canban` and `canband` currently accept only `--version`; all other invocations fail with a message.
 
 ## Build and test
 
@@ -18,11 +18,49 @@ By default CMake downloads yyjson 0.10.0 from its upstream source archive and ve
 
 ## Roadmap
 
-- 00: Repository initialization and development infrastructure (current).
-- 01: Standalone database.
+- 00: Repository initialization and development infrastructure.
+- 01: Standalone database (in progress).
 - 02: Daemon and CLI.
 - 03: Terminal UI.
 - 04: Live updates.
 - 05: MCP.
 - 06: HTTP.
 - 07: Distribution and release readiness.
+
+## Database library
+
+The Stage 01 draft exposes typed requests and owned query results through
+`include/canban/store.h`. On POSIX, `include/canban/posix.h` supplies the
+filesystem, secure random, UTC clock and monotonic clock adapters. The root
+must be an existing empty directory when creating a database. Keep the
+filesystem adapter alive until the store closes; free query and commit results
+with their matching functions. The API is single-thread-affine.
+
+The single-threaded owner must call `cb_store_poll` periodically while idle so
+the 60-second checkpoint deadline can be enforced. Mutations also check the
+deadline and initiate a checkpoint after 100 effective transactions. A commit
+remains successful if later maintenance fails; inspect `maintenance_status`.
+A commit returning `CB_OUTCOME_UNKNOWN` may have taken effect: do not retry it
+blindly; close and reopen to recover.
+
+## Format and backups
+
+The data root contains `database.json`, the stable `database.lock`, numbered
+files in `journal/`, and JSON snapshots under `boards/<id>/`. Journal records
+are checksummed binary frames with JSON payloads; the other data files are
+UTF-8 JSON. Snapshots can temporarily lag or be ahead of the checkpoint, so
+individual files are not an independent backup.
+
+Stop the daemon or checkpoint and close the store before copying the **entire**
+data root. Do not edit the live files or put the live database on a network or
+cloud-synchronized filesystem. The durability contract and its limits are in
+[docs/durability.md](docs/durability.md); platform limitations are tracked in
+[docs/FOLLOWUPS.md](docs/FOLLOWUPS.md).
+
+With Clang and libFuzzer available, build the parser fuzz target separately:
+
+```sh
+cmake -S . -B build/fuzz -DCMAKE_C_COMPILER=clang -DCANBAN_BUILD_TESTS=OFF -DCANBAN_BUILD_FUZZERS=ON
+cmake --build build/fuzz --target fuzz_parser
+build/fuzz/fuzz_parser -max_total_time=60
+```

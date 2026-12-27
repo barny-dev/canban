@@ -1,10 +1,10 @@
 #include "sim_fs.h"
 #include <stdlib.h>
 #include <string.h>
-#define MAX_ENTRIES 256
+#define MAX_ENTRIES 64
 #define MAX_HANDLES 64
 #define MAX_PATH 160
-#define MAX_BYTES 16384
+#define MAX_BYTES 65536
 
 typedef struct node {
     int used, directory, locked;
@@ -20,6 +20,7 @@ struct cb_sim_fs {
     handle handles[MAX_HANDLES];
     size_t calls, failure, max_write;
     unsigned generation;
+    int fail_flush_after_effect;
 };
 static int fail(cb_sim_fs *s)
 { ++s->calls; if (s->failure && s->calls==s->failure) { s->failure=0; return 1; } return 0; }
@@ -131,7 +132,9 @@ static cb_fs_status sim_flush(void *v,cb_fs_handle h)
 {
     cb_sim_fs *s=v; handle *p=get_handle(s,h); if (!p) return CB_FS_INVALID;
     if (fail(s)) return CB_FS_IO;
-    node *n=&s->nodes[p->inode]; memcpy(n->durable,n->data,n->size); n->durable_size=n->size; return CB_FS_OK;
+    node *n=&s->nodes[p->inode]; memcpy(n->durable,n->data,n->size); n->durable_size=n->size;
+    if (s->fail_flush_after_effect) { s->fail_flush_after_effect=0; return CB_FS_IO; }
+    return CB_FS_OK;
 }
 static cb_fs_status sim_close(void *v,cb_fs_handle h)
 {
@@ -238,8 +241,9 @@ void cb_sim_fs_crash(cb_sim_fs *s)
         node *n=&s->nodes[i]; memcpy(n->data,n->durable,n->durable_size);
         n->size=n->durable_size; n->locked=0;
     }
-    s->failure=0; s->calls=0;
+    s->failure=0; s->calls=0; s->fail_flush_after_effect=0;
 }
 void cb_sim_fs_fail_after(cb_sim_fs *s,size_t n) { if (s) { s->calls=0; s->failure=n; } }
 void cb_sim_fs_short_writes(cb_sim_fs *s,size_t n) { if (s) s->max_write=n; }
+void cb_sim_fs_fail_next_flush_after_effect(cb_sim_fs *s) { if (s) s->fail_flush_after_effect=1; }
 size_t cb_sim_fs_calls(const cb_sim_fs *s) { return s ? s->calls : 0; }

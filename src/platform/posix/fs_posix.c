@@ -109,7 +109,10 @@ static cb_fs_status open_dir(posix_ctx *c, const char *path, int *out)
 {
     *out = -1;
     if (!cb_fs_path_valid(path, 1)) return CB_FS_INVALID;
-    if (!*path) { *out = dup(c->root); return *out < 0 ? CB_FS_IO : CB_FS_OK; }
+    if (!*path) {
+        *out=openat(c->root,".",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+        return *out < 0 ? status(errno) : CB_FS_OK;
+    }
     int d; char *leaf; cb_fs_status s = parent(c,path,&d,&leaf); if (s) return s;
     int fd = openat(d,leaf,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC), e=errno;
     free(leaf); close(d); if (fd < 0) return status(e); *out=fd; return CB_FS_OK;

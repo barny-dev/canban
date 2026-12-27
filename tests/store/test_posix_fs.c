@@ -36,6 +36,8 @@ int main(void)
     assert(fs.unlock(fs.ctx,lock) == CB_FS_OK);
     assert(fs.lock(fs.ctx,"database.lock",&lock2) == CB_FS_OK);
     assert(fs.unlock(fs.ctx,lock2) == CB_FS_OK);
+    count=0; assert(fs.list(fs.ctx,"",count_files,&count)==CB_FS_OK && count==1);
+    count=0; assert(fs.list(fs.ctx,"",count_files,&count)==CB_FS_OK && count==1);
     assert(fs.open(fs.ctx,"../escape",CB_FS_READ,&h) == CB_FS_INVALID);
     char linkpath[256]; assert(strlen(root)+6 < sizeof(linkpath));
     strcpy(linkpath,root); strcat(linkpath,"/link"); assert(symlink("/tmp",linkpath) == 0);

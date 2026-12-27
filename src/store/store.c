@@ -103,6 +103,12 @@ cb_status cb_store_execute(cb_store *s,const cb_command *command,cb_commit_resul
     cb_plan_result result; status=cb_plan_execute(core,plan,&result); cb_plan_destroy(plan);
     if (status!=CB_PLAN_OK) { cb_commit_result_free(out); return plan_status(status); }
     out->sequence=result.sequence; out->no_op=result.no_op; memcpy(out->primary_id,result.primary_id,33);
+    if (!result.no_op) {
+        if (!s->dirty_transactions)
+            s->dirty_since_valid=s->options.monotonic(s->options.monotonic_ctx,&s->dirty_since)==CB_FS_OK;
+        if (s->dirty_transactions<UINT64_MAX) ++s->dirty_transactions;
+    }
+    out->maintenance_status=cb_store_poll(s);
     return CB_OK;
 }
 void cb_commit_result_free(cb_commit_result *out)
