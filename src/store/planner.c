@@ -2,12 +2,16 @@
 #include "commit.h"
 #include "validation.h"
 #include "ordering.h"
+#include "entity.h"
 #include "canban/journal.h"
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 #include <yyjson.h>
 
 struct cb_plan { cb_state *candidate; char *payload; size_t size; char primary[33]; int no_op; const cb_store_core *origin; uint64_t base_sequence; };
+static int read_clock(cb_clock_fn clock,void *ctx,char now[21]);
+static int later_timestamp(const char now[21],yyjson_val *card,char out[31]);
 typedef struct builder { yyjson_mut_doc *doc; yyjson_mut_val *changes; } builder;
 static yyjson_val *find_board(const cb_state *state,const char *id)
 {
@@ -386,11 +390,13 @@ cb_plan_status cb_plan_label_delete(const cb_store_core *store,const char *board
         uint64_t revision=yyjson_get_uint(yyjson_obj_get(card,"revision"));
         if (revision==CB_JOURNAL_MAX_SEQUENCE) { yyjson_mut_doc_free(b.doc); return CB_PLAN_EXHAUSTED; }
         if (!have_time) {
-            if (!clock || clock(clock_ctx,now)!=CB_FS_OK || now[20]!='\0' || memchr(now,'\0',20)!=NULL) { yyjson_mut_doc_free(b.doc); return CB_PLAN_IO; }
+            if (!read_clock(clock,clock_ctx,now)) { yyjson_mut_doc_free(b.doc); return CB_PLAN_IO; }
             have_time=1;
         }
         yyjson_mut_val *image=yyjson_val_mut_copy(b.doc,card),*arr=image?yyjson_mut_obj_get(image,"labels"):NULL;
-        cb_slice timestamp={now,20};
+        char stamp[31];
+        if (!later_timestamp(now,card,stamp)) { yyjson_mut_doc_free(b.doc); return CB_PLAN_EXHAUSTED; }
+        cb_slice timestamp={stamp,30};
         int ok=arr && yyjson_mut_arr_remove(arr,pos) && put_uint(b.doc,image,"revision",revision+1) &&
                put_slice(b.doc,image,"updated_at",timestamp);
         const char *card_id=yyjson_get_str(yyjson_obj_get(card,"id"));
@@ -428,7 +434,47 @@ static cb_plan_status ordered_cards(const cb_state *state,const char *board,cons
 static int read_clock(cb_clock_fn clock,void *ctx,char now[21])
 {
     memset(now,0,21);
-    return clock && clock(ctx,now)==CB_FS_OK && now[20]=='\0' && memchr(now,'\0',20)==NULL;
+    if (!clock || clock(ctx,now)!=CB_FS_OK || now[20]!='\0' || memchr(now,'\0',20) ||
+        !cb_valid_date(now,10) || now[10]!='T' || now[13]!=':' || now[16]!=':' || now[19]!='Z') return 0;
+    for (size_t i=11;i<19;++i) if (i!=13 && i!=16 && (now[i]<'0' || now[i]>'9')) return 0;
+    unsigned h=(unsigned)(now[11]-'0')*10u+(unsigned)(now[12]-'0');
+    unsigned m=(unsigned)(now[14]-'0')*10u+(unsigned)(now[15]-'0');
+    unsigned sec=(unsigned)(now[17]-'0')*10u+(unsigned)(now[18]-'0');
+    return h<24 && m<60 && sec<=60;
+}
+static int later_timestamp(const char now[21],yyjson_val *card,char out[31])
+{
+    const char *old=yyjson_get_str(yyjson_obj_get(card,"updated_at"));
+    if (!old) return 0;
+    if (memcmp(now,old,19)>0) {
+        memcpy(out,now,19); memcpy(out+19,".000000000Z",12); return 1;
+    }
+    char base[20]; memcpy(base,old,19); base[19]=0;
+    uint32_t fraction=0; unsigned digits=0;
+    if (old[19]=='.') {
+        const char *p=old+20;
+        while (*p>='0' && *p<='9') { if (digits<9) fraction=fraction*10u+(unsigned)(*p-'0'); ++digits; ++p; }
+    }
+    while (digits<9) { fraction*=10u; ++digits; }
+    if (fraction==999999999u) {
+        static const unsigned days[]={31,28,31,30,31,30,31,31,30,31,30,31};
+        unsigned y=(unsigned)(base[0]-'0')*1000u+(unsigned)(base[1]-'0')*100u+(unsigned)(base[2]-'0')*10u+(unsigned)(base[3]-'0');
+        unsigned mo=(unsigned)(base[5]-'0')*10u+(unsigned)(base[6]-'0');
+        unsigned d=(unsigned)(base[8]-'0')*10u+(unsigned)(base[9]-'0');
+        unsigned h=(unsigned)(base[11]-'0')*10u+(unsigned)(base[12]-'0');
+        unsigned m=(unsigned)(base[14]-'0')*10u+(unsigned)(base[15]-'0');
+        unsigned sec=(unsigned)(base[17]-'0')*10u+(unsigned)(base[18]-'0');
+        if (sec<59) ++sec;
+        else {
+            sec=0;
+            if (++m==60) { m=0; if (++h==24) { h=0; unsigned limit=days[mo-1]+(mo==2 && y%4==0 && (y%100!=0 || y%400==0));
+                if (++d>limit) { d=1; if (++mo==13) { mo=1; if (++y>9999) return 0; } } } }
+        }
+        if (snprintf(base,sizeof(base),"%04u-%02u-%02uT%02u:%02u:%02u",y,mo,d,h,m,sec)!=19) return 0;
+        fraction=0;
+    } else ++fraction;
+    memcpy(out,base,19);
+    return snprintf(out+19,12,".%09uZ",fraction)==11;
 }
 static int nullable_slice(yyjson_mut_doc *doc,yyjson_mut_val *object,const char *key,const cb_slice *value)
 { return value ? put_slice(doc,object,key,*value) : yyjson_mut_obj_add_null(doc,object,key); }
@@ -444,7 +490,8 @@ static int add_position_change(builder *b,const char *board,yyjson_val *card,uin
 {
     uint64_t revision=yyjson_get_uint(yyjson_obj_get(card,"revision"));
     if (revision==CB_JOURNAL_MAX_SEQUENCE) return -1;
-    yyjson_mut_val *image=yyjson_val_mut_copy(b->doc,card); cb_slice time={now,20};
+    char stamp[31]; if (!later_timestamp(now,card,stamp)) return -1;
+    yyjson_mut_val *image=yyjson_val_mut_copy(b->doc,card); cb_slice time={stamp,30};
     if (!image || !put_uint(b->doc,image,"position",position) || !put_uint(b->doc,image,"revision",revision+1) ||
         !put_slice(b->doc,image,"updated_at",time) || !add_change(b,1,0,board,yyjson_get_str(yyjson_obj_get(card,"id")),image)) return 0;
     return 1;
@@ -593,7 +640,8 @@ cb_plan_status cb_plan_card_update(const cb_store_core *store,const char *card_i
     if (*actual==CB_JOURNAL_MAX_SEQUENCE) return CB_PLAN_EXHAUSTED;
     char now[21]; if (!read_clock(clock,clock_ctx,now)) return CB_PLAN_IO;
     builder b={0}; if (!builder_init(&b)) return CB_PLAN_NO_MEMORY;
-    yyjson_mut_val *image=yyjson_val_mut_copy(b.doc,card); cb_slice time={now,20};
+    char stamp[31]; if (!later_timestamp(now,card,stamp)) { yyjson_mut_doc_free(b.doc); return CB_PLAN_EXHAUSTED; }
+    yyjson_mut_val *image=yyjson_val_mut_copy(b.doc,card); cb_slice time={stamp,30};
     int ok=image && (!request->title || put_slice(b.doc,image,"title",*request->title)) &&
         (!request->description || put_slice(b.doc,image,"description",*request->description)) &&
         (!request->assignee.present || set_optional(b.doc,image,"assignee",request->assignee.value)) &&
@@ -682,7 +730,8 @@ cb_plan_status cb_plan_card_move(const cb_store_core *store,const char *card_id,
         if (ok<=0) { free(cards); yyjson_mut_doc_free(b.doc); return ok<0?CB_PLAN_EXHAUSTED:CB_PLAN_NO_MEMORY; }
     }
     free(cards);
-    yyjson_mut_val *image=yyjson_val_mut_copy(b.doc,card); cb_slice time={now,20},dest={destination,32};
+    char stamp[31]; if (!later_timestamp(now,card,stamp)) { yyjson_mut_doc_free(b.doc); return CB_PLAN_EXHAUSTED; }
+    yyjson_mut_val *image=yyjson_val_mut_copy(b.doc,card); cb_slice time={stamp,30},dest={destination,32};
     int ok=image && put_slice(b.doc,image,"column_id",dest) && put_uint(b.doc,image,"position",position) &&
         put_uint(b.doc,image,"revision",*actual+1) && put_slice(b.doc,image,"updated_at",time);
     if (!ok || !add_change(&b,1,0,board_id,card_id,image)) { yyjson_mut_doc_free(b.doc); return CB_PLAN_NO_MEMORY; }
@@ -736,7 +785,9 @@ cb_plan_status cb_plan_column_delete(const cb_store_core *store,const char *boar
         uint64_t revision=yyjson_get_uint(yyjson_obj_get(source[i].image,"revision"));
         if (revision==CB_JOURNAL_MAX_SEQUENCE) { free(source); free(target); yyjson_mut_doc_free(b.doc); return CB_PLAN_EXHAUSTED; }
         uint64_t position=rebalance?((uint64_t)target_count+i+1)*CB_POSITION_GAP:previous+((uint64_t)i+1)*CB_POSITION_GAP;
-        yyjson_mut_val *image=yyjson_val_mut_copy(b.doc,source[i].image); cb_slice time={now,20},dest={destination,32};
+        char stamp[31];
+        if (!later_timestamp(now,source[i].image,stamp)) { free(source); free(target); yyjson_mut_doc_free(b.doc); return CB_PLAN_EXHAUSTED; }
+        yyjson_mut_val *image=yyjson_val_mut_copy(b.doc,source[i].image); cb_slice time={stamp,30},dest={destination,32};
         int ok=image && put_slice(b.doc,image,"column_id",dest) && put_uint(b.doc,image,"position",position) &&
             put_uint(b.doc,image,"revision",revision+1) && put_slice(b.doc,image,"updated_at",time);
         if (!ok || !add_change(&b,1,0,board_id,source[i].id,image)) {
@@ -755,3 +806,61 @@ const char *cb_plan_changes(const cb_plan *p,size_t *length)
 const char *cb_plan_primary_id(const cb_plan *p) { return p?p->primary:NULL; }
 const cb_state *cb_plan_result_state(const cb_plan *p,const cb_store_core *store)
 { return p && p->candidate?p->candidate:store?store->state:NULL; }
+
+static yyjson_doc *read_config(const cb_slice *config)
+{
+    if (!config || !config->data || config->length>CB_JOURNAL_MAX_PAYLOAD) return NULL;
+    yyjson_doc *doc=yyjson_read(config->data,config->length,0);
+    if (doc && !cb_entity_valid_config(yyjson_doc_get_root(doc))) { yyjson_doc_free(doc); return NULL; }
+    return doc;
+}
+cb_plan_status cb_plan_board_create_with_config(const cb_store_core *store,cb_random_fn random,void *ctx,
+    cb_slice prefix,cb_slice name,cb_slice description,const cb_slice *config,cb_plan **out)
+{
+    if (out) *out=NULL;
+    if (!config) return cb_plan_board_create(store,random,ctx,prefix,name,description,out);
+    if (!out) return CB_PLAN_INVALID;
+    yyjson_doc *settings=read_config(config); if (!settings) return CB_PLAN_INVALID;
+    cb_plan *initial=NULL; cb_plan_status status=cb_plan_board_create(store,random,ctx,prefix,name,description,&initial);
+    if (status!=CB_PLAN_OK) { yyjson_doc_free(settings); return status; }
+    yyjson_doc *source=yyjson_read(initial->payload,initial->size,0);
+    builder b={0}; b.doc=yyjson_mut_doc_new(NULL);
+    yyjson_mut_val *root=source && b.doc?yyjson_val_mut_copy(b.doc,yyjson_doc_get_root(source)):NULL;
+    b.changes=root?yyjson_mut_obj_get(root,"changes"):NULL;
+    yyjson_mut_val *change=b.changes?yyjson_mut_arr_get(b.changes,0):NULL;
+    yyjson_mut_val *image=change?yyjson_mut_obj_get(change,"image"):NULL;
+    yyjson_mut_val *key=b.doc?yyjson_mut_strcpy(b.doc,"config"):NULL;
+    yyjson_mut_val *value=b.doc?yyjson_val_mut_copy(b.doc,yyjson_doc_get_root(settings)):NULL;
+    char id[33]; memcpy(id,initial->primary,33); cb_plan_destroy(initial);
+    yyjson_doc_free(source); yyjson_doc_free(settings);
+    if (!root || !image || !key || !value || !yyjson_mut_obj_put(image,key,value)) {
+        yyjson_mut_doc_free(b.doc); return CB_PLAN_NO_MEMORY;
+    }
+    yyjson_mut_doc_set_root(b.doc,root); return finish(store,&b,id,out);
+}
+cb_plan_status cb_plan_board_update_with_config(const cb_store_core *store,const char *id,cb_expected_revision expected,
+    const cb_slice *name,const cb_slice *description,cb_optional_text_update config,cb_plan **out,uint64_t *actual)
+{
+    if (!config.present) return cb_plan_board_update(store,id,expected,name,description,out,actual);
+    yyjson_val *board; cb_plan_status status=board_target(store,id,expected,out,actual,&board);
+    if (status!=CB_PLAN_OK) return status;
+    if (config.present!=1 || (name && !cb_valid_text(name->data,name->length,512,0,0)) ||
+        (description && !cb_valid_text(description->data,description->length,256u*1024u,1,1))) return CB_PLAN_INVALID;
+    yyjson_doc *settings=config.value?read_config(config.value):NULL;
+    if (config.value && !settings) return CB_PLAN_INVALID;
+    yyjson_val *old=yyjson_obj_get(board,"config"),*value=settings?yyjson_doc_get_root(settings):NULL;
+    int same=value ? (old && yyjson_equals(old,value)) : (!old || yyjson_is_null(old));
+    int changed=!same || (name && !equal_slice(yyjson_obj_get(board,"name"),*name)) ||
+        (description && !equal_slice(yyjson_obj_get(board,"description"),*description));
+    if (!changed) { yyjson_doc_free(settings); return make_noop(store,id,out); }
+    if (*actual==CB_JOURNAL_MAX_SEQUENCE) { yyjson_doc_free(settings); return CB_PLAN_EXHAUSTED; }
+    builder b={0}; if (!builder_init(&b)) { yyjson_doc_free(settings); return CB_PLAN_NO_MEMORY; }
+    yyjson_mut_val *image=yyjson_val_mut_copy(b.doc,board),*key=yyjson_mut_strcpy(b.doc,"config"),
+        *v=value?yyjson_val_mut_copy(b.doc,value):yyjson_mut_null(b.doc);
+    int ok=image && key && v && yyjson_mut_obj_put(image,key,v) &&
+        (!name || put_slice(b.doc,image,"name",*name)) &&
+        (!description || put_slice(b.doc,image,"description",*description)) && put_uint(b.doc,image,"revision",*actual+1);
+    yyjson_doc_free(settings);
+    if (!ok || !add_change(&b,0,0,id,NULL,image)) { yyjson_mut_doc_free(b.doc); return CB_PLAN_NO_MEMORY; }
+    return finish(store,&b,id,out);
+}

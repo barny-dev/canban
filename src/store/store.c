@@ -71,8 +71,8 @@ cb_status cb_store_execute(cb_store *s,const cb_command *command,cb_commit_resul
     cb_plan *plan=NULL; uint64_t actual=0; cb_plan_status status;
     cb_store_core *core=s->core; const cb_store_options *o=&s->options;
     switch (command->kind) {
-    case CB_BOARD_CREATE: status=cb_plan_board_create(core,o->random,o->random_ctx,command->as.board_create.prefix,command->as.board_create.name,command->as.board_create.description,&plan); break;
-    case CB_BOARD_UPDATE: status=cb_plan_board_update(core,command->board_id,command->expected,command->as.board_update.name,command->as.board_update.description,&plan,&actual); break;
+    case CB_BOARD_CREATE: status=cb_plan_board_create_with_config(core,o->random,o->random_ctx,command->as.board_create.prefix,command->as.board_create.name,command->as.board_create.description,command->as.board_create.config_json,&plan); break;
+    case CB_BOARD_UPDATE: status=cb_plan_board_update_with_config(core,command->board_id,command->expected,command->as.board_update.name,command->as.board_update.description,command->as.board_update.config_json,&plan,&actual); break;
     case CB_BOARD_DELETE: status=cb_plan_board_delete(core,command->board_id,command->expected,&plan,&actual); break;
     case CB_COLUMN_ADD: status=cb_plan_column_add(core,o->random,o->random_ctx,command->board_id,command->expected,command->as.column_add.name,command->as.column_add.wip_limit,command->as.column_add.anchor,&plan,&actual); break;
     case CB_COLUMN_UPDATE: status=cb_plan_column_update(core,command->board_id,command->entity_id,command->expected,command->as.column_update.name,command->as.column_update.limit,&plan,&actual); break;

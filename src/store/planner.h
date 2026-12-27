@@ -23,6 +23,11 @@ typedef struct cb_plan_result {
  * before its originating store is closed. */
 cb_plan_status cb_plan_board_create(const cb_store_core *,cb_random_fn,void *,cb_slice prefix,
                                      cb_slice name,cb_slice description,cb_plan **out);
+cb_plan_status cb_plan_board_create_with_config(const cb_store_core *,cb_random_fn,void *,cb_slice,cb_slice,cb_slice,
+                                     const cb_slice *config,cb_plan **out);
+cb_plan_status cb_plan_board_update_with_config(const cb_store_core *,const char *,cb_expected_revision,
+                                     const cb_slice *name,const cb_slice *description,cb_optional_text_update config,
+                                     cb_plan **out,uint64_t *actual_revision);
 cb_plan_status cb_plan_board_update(const cb_store_core *,const char *id,cb_expected_revision,
                                      const cb_slice *name,const cb_slice *description,
                                      cb_plan **out,uint64_t *actual_revision);

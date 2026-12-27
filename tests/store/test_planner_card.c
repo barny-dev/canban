@@ -36,12 +36,14 @@ int main(void)
     image=cb_state_card_at(s->state,0);
     assert(!strcmp(yyjson_get_str(yyjson_obj_get(image,"id")),card) && yyjson_get_uint(yyjson_obj_get(image,"revision"))==2);
     assert(yyjson_arr_size(yyjson_obj_get(image,"labels"))==0);
+    assert(yyjson_equals_str(yyjson_obj_get(image,"updated_at"),"2026-12-27T00:00:00.000000001Z"));
     cb_expected_revision card_exp={1,2}; cb_slice title=SLICE("Updated task");
     cb_checklist_update_item item={NULL,SLICE("First step"),0};
     cb_card_update_request update={0}; update.title=&title; update.checklist_present=1; update.checklist=&item; update.checklist_count=1;
     assert(cb_plan_card_update(s,card,card_exp,&update,random_id,&seed,clock_now,NULL,&plan,&actual)==CB_PLAN_OK);
     assert(cb_plan_execute(s,plan,&result)==CB_PLAN_OK); cb_plan_destroy(plan);
     image=cb_state_card_at(s->state,0); assert(yyjson_get_uint(yyjson_obj_get(image,"revision"))==3);
+    assert(yyjson_equals_str(yyjson_obj_get(image,"updated_at"),"2026-12-27T00:00:00.000000002Z"));
     yyjson_val *items=yyjson_obj_get(image,"checklist"); assert(yyjson_arr_size(items)==1);
     char item_id[33]; memcpy(item_id,yyjson_get_str(yyjson_obj_get(yyjson_arr_get(items,0),"id")),33);
     item.id=item_id; update.title=NULL; card_exp.value=3;

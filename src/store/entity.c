@@ -61,9 +61,11 @@ static int timestamp(yyjson_val *v)
 static int no_duplicate_keys(yyjson_val *value,unsigned depth)
 {
     if (depth>128) return 0;
+    if (yyjson_is_str(value) && memchr(yyjson_get_str(value),'\0',yyjson_get_len(value))) return 0;
     if (yyjson_is_obj(value)) {
         yyjson_obj_iter it=yyjson_obj_iter_with(value); yyjson_val *key;
         while ((key=yyjson_obj_iter_next(&it))) {
+            if (memchr(yyjson_get_str(key),'\0',yyjson_get_len(key))) return 0;
             yyjson_obj_iter prev=yyjson_obj_iter_with(value); yyjson_val *other;
             while ((other=yyjson_obj_iter_next(&prev)) && other!=key)
                 if (same_string(key,other)) return 0;
@@ -75,6 +77,8 @@ static int no_duplicate_keys(yyjson_val *value,unsigned depth)
     }
     return 1;
 }
+int cb_entity_valid_config(yyjson_val *config)
+{ return yyjson_is_obj(config) && no_duplicate_keys(config,0); }
 int cb_entity_valid_board(yyjson_val *image,const char *id)
 {
     field f[]={{"id",NULL,1},{"prefix",NULL,1},{"name",NULL,1},{"description",NULL,1},
@@ -87,7 +91,7 @@ int cb_entity_valid_board(yyjson_val *image,const char *id)
         yyjson_arr_size(f[6].value)<1 || yyjson_arr_size(f[6].value)>64 ||
         !yyjson_is_arr(f[7].value) || yyjson_arr_size(f[7].value)>128 ||
         (f[8].value && !yyjson_is_null(f[8].value) &&
-         (!yyjson_is_obj(f[8].value) || !no_duplicate_keys(f[8].value,0)))) return 0;
+         !cb_entity_valid_config(f[8].value))) return 0;
     size_t i,ni; yyjson_val *v;
     yyjson_arr_foreach(f[6].value,i,ni,v) {
         field c[]={{"id",NULL,1},{"name",NULL,1},{"wip_limit",NULL,0}};

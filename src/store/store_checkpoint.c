@@ -8,6 +8,16 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef CB_CHECKPOINT_TRANSACTION_LIMIT
+#define CB_CHECKPOINT_TRANSACTION_LIMIT 100u
+#endif
+#ifndef CB_CHECKPOINT_DELAY_SECONDS
+#define CB_CHECKPOINT_DELAY_SECONDS 60u
+#endif
+#if CB_CHECKPOINT_TRANSACTION_LIMIT < 1 || CB_CHECKPOINT_DELAY_SECONDS < 1
+#error "checkpoint thresholds must be positive"
+#endif
+
 typedef struct disk_board { char id[33]; int board_file,cards_dir; } disk_board;
 typedef struct disk_card { char board[33],id[33]; } disk_card;
 typedef struct disk_state {
@@ -210,6 +220,6 @@ cb_status cb_store_poll(cb_store *s)
     uint64_t now=0;
     if (s->options.monotonic(s->options.monotonic_ctx,&now)!=CB_FS_OK) return CB_IO_ERROR;
     if (!s->dirty_since_valid || now<s->dirty_since) { s->dirty_since=now; s->dirty_since_valid=1; }
-    if (s->dirty_transactions>=100 || now-s->dirty_since>=60) return cb_store_checkpoint(s);
+    if (s->dirty_transactions>=CB_CHECKPOINT_TRANSACTION_LIMIT || now-s->dirty_since>=CB_CHECKPOINT_DELAY_SECONDS) return cb_store_checkpoint(s);
     return CB_OK;
 }

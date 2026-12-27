@@ -41,8 +41,8 @@ typedef struct cb_command {
     cb_command_kind kind; const char *board_id,*entity_id;
     cb_expected_revision expected;
     union {
-        struct { cb_slice prefix,name,description; } board_create;
-        struct { const cb_slice *name,*description; } board_update;
+        struct { cb_slice prefix,name,description; const cb_slice *config_json; } board_create;
+        struct { const cb_slice *name,*description; cb_optional_text_update config_json; } board_update;
         struct { cb_slice name; uint64_t wip_limit; cb_position_anchor anchor; } column_add;
         struct { const cb_slice *name; cb_limit_update limit; } column_update;
         struct { cb_position_anchor anchor; } column_move;
