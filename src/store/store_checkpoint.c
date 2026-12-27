@@ -224,7 +224,21 @@ cb_status cb_store_poll(cb_store *s)
     if (!s->dirty_transactions) return CB_OK;
     uint64_t now=0;
     if (s->options.monotonic(s->options.monotonic_ctx,&now)!=CB_FS_OK) return CB_IO_ERROR;
-    if (!s->dirty_since_valid || now<s->dirty_since) { s->dirty_since=now; s->dirty_since_valid=1; }
+    /* A failed clock read at the clean-to-dirty transition or a clock that
+     * moved backwards leaves the true deadline unknown. Checkpoint now. */
+    if (!s->dirty_since_valid || now<s->dirty_since) return cb_store_checkpoint(s);
     if (s->dirty_transactions>=CB_CHECKPOINT_TRANSACTION_LIMIT || now-s->dirty_since>=CB_CHECKPOINT_DELAY_SECONDS) return cb_store_checkpoint(s);
+    return CB_OK;
+}
+
+cb_status cb_store_maintenance_deadline(const cb_store *s,int *present,uint64_t *deadline)
+{
+    if (!s || !s->core || !present || !deadline) return CB_INVALID_ARGUMENT;
+    *present=s->dirty_transactions!=0;
+    *deadline=0;
+    if (*present && s->dirty_since_valid) {
+        *deadline=s->dirty_since>UINT64_MAX-CB_CHECKPOINT_DELAY_SECONDS
+            ? UINT64_MAX : s->dirty_since+CB_CHECKPOINT_DELAY_SECONDS;
+    }
     return CB_OK;
 }

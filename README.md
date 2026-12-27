@@ -36,8 +36,10 @@ must be an existing empty directory when creating a database. Keep the
 filesystem adapter alive until the store closes; free query and commit results
 with their matching functions. The API is single-thread-affine.
 
-The single-threaded owner must call `cb_store_poll` periodically while idle so
-the 60-second checkpoint deadline can be enforced. Mutations also check the
+The single-threaded owner must query `cb_store_maintenance_deadline` and call
+`cb_store_poll` on the owning thread when the deadline expires, including when
+no requests arrive. The eventual daemon must integrate this deadline into its
+event loop. A zero deadline means maintenance is due immediately. Mutations also check the
 deadline and initiate a checkpoint after 100 effective transactions. A commit
 remains successful if later maintenance fails; inspect `maintenance_status`.
 A commit returning `CB_OUTCOME_UNKNOWN` may have taken effect: do not retry it
