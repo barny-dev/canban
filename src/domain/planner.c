@@ -7,6 +7,9 @@
 #include <string.h>
 #include <yyjson.h>
 
+typedef int (*cb_domain_random_fn)(void *,unsigned char *,size_t);
+typedef int (*cb_domain_clock_fn)(void *,char [21]);
+
 static size_t cb_domain_view_board_count(const cb_domain_view *v) { return v->board_count(v->ctx); }
 static size_t cb_domain_view_card_count(const cb_domain_view *v) { return v->card_count(v->ctx); }
 static yyjson_val *cb_domain_view_board_at(const cb_domain_view *v,size_t i) { return v->board_at(v->ctx,i); }
@@ -111,7 +114,7 @@ static int put_uint(yyjson_mut_doc *d,yyjson_mut_val *obj,const char *key,uint64
     yyjson_mut_val *k=yyjson_mut_strcpy(d,key),*v=yyjson_mut_uint(d,value);
     return k && v && yyjson_mut_obj_put(obj,k,v);
 }
-cb_plan_status cb_domain_plan_board_create(const cb_domain_view *store,cb_domain_random_fn random,void *ctx,
+static cb_plan_status cb_domain_plan_board_create(const cb_domain_view *store,cb_domain_random_fn random,void *ctx,
                                      cb_slice prefix,cb_slice name,cb_slice description,cb_domain_plan **out)
 {
     if (out) *out=NULL;
@@ -139,7 +142,7 @@ cb_plan_status cb_domain_plan_board_create(const cb_domain_view *store,cb_domain
     if (!ok || !add_change(&b,0,0,ids[0],NULL,image)) { builder_free(&b); return CB_PLAN_NO_MEMORY; }
     return finish(store,&b,ids[0],out);
 }
-cb_plan_status cb_domain_plan_board_update(const cb_domain_view *store,const char *id,cb_expected_revision expected,
+static cb_plan_status cb_domain_plan_board_update(const cb_domain_view *store,const char *id,cb_expected_revision expected,
                                      const cb_slice *name,const cb_slice *description,cb_domain_plan **out,uint64_t *actual)
 {
     if (out) *out=NULL;
@@ -162,7 +165,7 @@ cb_plan_status cb_domain_plan_board_update(const cb_domain_view *store,const cha
     if (!ok || !add_change(&b,0,0,id,NULL,image)) { builder_free(&b); return CB_PLAN_NO_MEMORY; }
     return finish(store,&b,id,out);
 }
-cb_plan_status cb_domain_plan_board_delete(const cb_domain_view *store,const char *id,cb_expected_revision expected,
+static cb_plan_status cb_domain_plan_board_delete(const cb_domain_view *store,const char *id,cb_expected_revision expected,
                                      cb_domain_plan **out,uint64_t *actual)
 {
     if (out) *out=NULL;
@@ -238,7 +241,7 @@ static cb_plan_status check_anchor(yyjson_val *array,cb_position_anchor anchor,c
     size_t index=array_index(array,id); if (index==yyjson_arr_size(array)) return CB_PLAN_NOT_FOUND;
     *position=index+(anchor.after?1u:0u); return CB_PLAN_OK;
 }
-cb_plan_status cb_domain_plan_column_add(const cb_domain_view *store,cb_domain_random_fn random,void *ctx,
+static cb_plan_status cb_domain_plan_column_add(const cb_domain_view *store,cb_domain_random_fn random,void *ctx,
     const char *board_id,cb_expected_revision expected,cb_slice name,uint64_t limit,
     cb_position_anchor anchor,cb_domain_plan **out,uint64_t *actual)
 {
@@ -260,7 +263,7 @@ cb_plan_status cb_domain_plan_column_add(const cb_domain_view *store,cb_domain_r
     if (!ok || !add_change(&b,0,0,board_id,NULL,image)) { builder_free(&b); return CB_PLAN_NO_MEMORY; }
     return finish(store,&b,id,out);
 }
-cb_plan_status cb_domain_plan_column_update(const cb_domain_view *store,const char *board_id,const char *column_id,
+static cb_plan_status cb_domain_plan_column_update(const cb_domain_view *store,const char *board_id,const char *column_id,
     cb_expected_revision expected,const cb_slice *name,cb_limit_update limit,cb_domain_plan **out,uint64_t *actual)
 {
     yyjson_val *board; cb_plan_status s=board_target(store,board_id,expected,out,actual,&board);
@@ -282,7 +285,7 @@ cb_plan_status cb_domain_plan_column_update(const cb_domain_view *store,const ch
     if (!ok || !add_change(&b,0,0,board_id,NULL,image)) { builder_free(&b); return CB_PLAN_NO_MEMORY; }
     return finish(store,&b,column_id,out);
 }
-cb_plan_status cb_domain_plan_column_move(const cb_domain_view *store,const char *board_id,const char *column_id,
+static cb_plan_status cb_domain_plan_column_move(const cb_domain_view *store,const char *board_id,const char *column_id,
     cb_expected_revision expected,cb_position_anchor anchor,cb_domain_plan **out,uint64_t *actual)
 {
     yyjson_val *board; cb_plan_status s=board_target(store,board_id,expected,out,actual,&board);
@@ -302,7 +305,7 @@ cb_plan_status cb_domain_plan_column_move(const cb_domain_view *store,const char
     return finish(store,&b,column_id,out);
 }
 
-cb_plan_status cb_domain_plan_label_add(const cb_domain_view *store,cb_domain_random_fn random,void *ctx,
+static cb_plan_status cb_domain_plan_label_add(const cb_domain_view *store,cb_domain_random_fn random,void *ctx,
     const char *board_id,cb_expected_revision expected,cb_slice name,cb_domain_plan **out,uint64_t *actual)
 {
     yyjson_val *board; cb_plan_status s=board_target(store,board_id,expected,out,actual,&board);
@@ -321,7 +324,7 @@ cb_plan_status cb_domain_plan_label_add(const cb_domain_view *store,cb_domain_ra
     if (!ok || !add_change(&b,0,0,board_id,NULL,image)) { builder_free(&b); return CB_PLAN_NO_MEMORY; }
     return finish(store,&b,id,out);
 }
-cb_plan_status cb_domain_plan_label_update(const cb_domain_view *store,const char *board_id,const char *label_id,
+static cb_plan_status cb_domain_plan_label_update(const cb_domain_view *store,const char *board_id,const char *label_id,
     cb_expected_revision expected,cb_slice name,cb_domain_plan **out,uint64_t *actual)
 {
     yyjson_val *board; cb_plan_status s=board_target(store,board_id,expected,out,actual,&board);
@@ -345,7 +348,7 @@ static size_t string_index(yyjson_val *array,const char *value)
     yyjson_arr_foreach(array,i,n,v) if (yyjson_equals_str(v,value)) return i;
     return yyjson_arr_size(array);
 }
-cb_plan_status cb_domain_plan_label_delete(const cb_domain_view *store,const char *board_id,const char *label_id,
+static cb_plan_status cb_domain_plan_label_delete(const cb_domain_view *store,const char *board_id,const char *label_id,
     cb_expected_revision expected,cb_domain_clock_fn clock,void *clock_ctx,cb_domain_plan **out,uint64_t *actual)
 {
     yyjson_val *board; cb_plan_status s=board_target(store,board_id,expected,out,actual,&board);
@@ -470,7 +473,7 @@ static int add_position_change(builder *b,const char *board,yyjson_val *card,uin
         !put_slice(b->doc,image,"updated_at",time) || !add_change(b,1,0,board,yyjson_get_str(yyjson_obj_get(card,"id")),image)) return 0;
     return 1;
 }
-cb_plan_status cb_domain_plan_card_create(const cb_domain_view *store,cb_domain_random_fn random,void *random_ctx,
+static cb_plan_status cb_domain_plan_card_create(const cb_domain_view *store,cb_domain_random_fn random,void *random_ctx,
     cb_domain_clock_fn clock,void *clock_ctx,const char *board_id,const cb_card_create_request *request,cb_domain_plan **out)
 {
     if (out) *out=NULL;
@@ -557,7 +560,7 @@ static int label_list_equal(yyjson_val *array,const char *const *ids,size_t coun
     for (size_t i=0;i<count;++i) if (!yyjson_equals_str(yyjson_arr_get(array,i),ids[i])) return 0;
     return 1;
 }
-cb_plan_status cb_domain_plan_card_update(const cb_domain_view *store,const char *card_id,cb_expected_revision expected,
+static cb_plan_status cb_domain_plan_card_update(const cb_domain_view *store,const char *card_id,cb_expected_revision expected,
     const cb_card_update_request *request,cb_domain_random_fn random,void *random_ctx,cb_domain_clock_fn clock,void *clock_ctx,
     cb_domain_plan **out,uint64_t *actual)
 {
@@ -642,7 +645,7 @@ cb_plan_status cb_domain_plan_card_update(const cb_domain_view *store,const char
     if (!ok || !add_change(&b,1,0,board_id,card_id,image)) { builder_free(&b); return CB_PLAN_NO_MEMORY; }
     return finish(store,&b,card_id,out);
 }
-cb_plan_status cb_domain_plan_card_delete(const cb_domain_view *store,const char *card_id,cb_expected_revision expected,
+static cb_plan_status cb_domain_plan_card_delete(const cb_domain_view *store,const char *card_id,cb_expected_revision expected,
     cb_domain_plan **out,uint64_t *actual)
 {
     yyjson_val *card; cb_plan_status s=card_target(store,card_id,expected,out,actual,&card);
@@ -653,7 +656,7 @@ cb_plan_status cb_domain_plan_card_delete(const cb_domain_view *store,const char
     return finish(store,&b,card_id,out);
 }
 
-cb_plan_status cb_domain_plan_card_move(const cb_domain_view *store,const char *card_id,cb_expected_revision expected,
+static cb_plan_status cb_domain_plan_card_move(const cb_domain_view *store,const char *card_id,cb_expected_revision expected,
     const char *destination,cb_position_anchor anchor,cb_domain_clock_fn clock,void *clock_ctx,
     cb_domain_plan **out,uint64_t *actual)
 {
@@ -706,7 +709,7 @@ cb_plan_status cb_domain_plan_card_move(const cb_domain_view *store,const char *
     return finish(store,&b,card_id,out);
 }
 
-cb_plan_status cb_domain_plan_column_delete(const cb_domain_view *store,const char *board_id,const char *column_id,
+static cb_plan_status cb_domain_plan_column_delete(const cb_domain_view *store,const char *board_id,const char *column_id,
     cb_expected_revision expected,const char *destination,cb_domain_clock_fn clock,void *clock_ctx,
     cb_domain_plan **out,uint64_t *actual)
 {
@@ -779,7 +782,7 @@ static yyjson_doc *read_config(const cb_slice *config,cb_plan_status *status)
     if (doc && !cb_entity_valid_config(yyjson_doc_get_root(doc))) { yyjson_doc_free(doc); return NULL; }
     return doc;
 }
-cb_plan_status cb_domain_plan_board_create_with_config(const cb_domain_view *store,cb_domain_random_fn random,void *ctx,
+static cb_plan_status cb_domain_plan_board_create_with_config(const cb_domain_view *store,cb_domain_random_fn random,void *ctx,
     cb_slice prefix,cb_slice name,cb_slice description,const cb_slice *config,cb_domain_plan **out)
 {
     if (out) *out=NULL;
@@ -797,7 +800,7 @@ cb_plan_status cb_domain_plan_board_create_with_config(const cb_domain_view *sto
     }
     *out=initial; return CB_PLAN_OK;
 }
-cb_plan_status cb_domain_plan_board_update_with_config(const cb_domain_view *store,const char *id,cb_expected_revision expected,
+static cb_plan_status cb_domain_plan_board_update_with_config(const cb_domain_view *store,const char *id,cb_expected_revision expected,
     const cb_slice *name,const cb_slice *description,cb_optional_text_update config,cb_domain_plan **out,uint64_t *actual)
 {
     if (!config.present) return cb_domain_plan_board_update(store,id,expected,name,description,out,actual);
@@ -822,4 +825,53 @@ cb_plan_status cb_domain_plan_board_update_with_config(const cb_domain_view *sto
     yyjson_doc_free(settings);
     if (!ok || !add_change(&b,0,0,id,NULL,image)) { builder_free(&b); return CB_PLAN_NO_MEMORY; }
     return finish(store,&b,id,out);
+}
+
+typedef struct supplied_values {
+    const cb_domain_inputs *input;
+    size_t next_id;
+    cb_domain_needed needed;
+} supplied_values;
+static int supplied_id(void *ctx,unsigned char *out,size_t size)
+{
+    supplied_values *v=ctx;
+    if (size!=16 || !v->input->random_bytes || v->next_id>=v->input->id_count) {
+        v->needed=CB_DOMAIN_ID; return 1;
+    }
+    memcpy(out,v->input->random_bytes+16*v->next_id,16); ++v->next_id; return 0;
+}
+static int supplied_time(void *ctx,char out[21])
+{
+    supplied_values *v=ctx;
+    if (!v->input->has_timestamp) { v->needed=CB_DOMAIN_TIME; return 1; }
+    memcpy(out,v->input->timestamp,21); return 0;
+}
+cb_plan_status cb_domain_plan_command(const cb_domain_view *v,const cb_command *command,
+    const cb_domain_inputs *input,cb_domain_needed *needed,cb_domain_plan **out,uint64_t *actual)
+{
+    if (out) *out=NULL;
+    if (actual) *actual=0;
+    if (needed) *needed=CB_DOMAIN_NOTHING;
+    if (!v || !v->board_count || !v->card_count || !v->board_at || !v->card_at ||
+        !command || !input || !needed || !out || !actual || input->id_count>SIZE_MAX/16) return CB_PLAN_INVALID;
+    supplied_values values={input,0,CB_DOMAIN_NOTHING}; cb_plan_status s;
+    switch (command->kind) {
+    case CB_BOARD_CREATE: s=cb_domain_plan_board_create_with_config(v,supplied_id,&values,command->as.board_create.prefix,command->as.board_create.name,command->as.board_create.description,command->as.board_create.config_json,out); break;
+    case CB_BOARD_UPDATE: s=cb_domain_plan_board_update_with_config(v,command->board_id,command->expected,command->as.board_update.name,command->as.board_update.description,command->as.board_update.config_json,out,actual); break;
+    case CB_BOARD_DELETE: s=cb_domain_plan_board_delete(v,command->board_id,command->expected,out,actual); break;
+    case CB_COLUMN_ADD: s=cb_domain_plan_column_add(v,supplied_id,&values,command->board_id,command->expected,command->as.column_add.name,command->as.column_add.wip_limit,command->as.column_add.anchor,out,actual); break;
+    case CB_COLUMN_UPDATE: s=cb_domain_plan_column_update(v,command->board_id,command->entity_id,command->expected,command->as.column_update.name,command->as.column_update.limit,out,actual); break;
+    case CB_COLUMN_MOVE: s=cb_domain_plan_column_move(v,command->board_id,command->entity_id,command->expected,command->as.column_move.anchor,out,actual); break;
+    case CB_COLUMN_DELETE: s=cb_domain_plan_column_delete(v,command->board_id,command->entity_id,command->expected,command->as.column_delete.destination,supplied_time,&values,out,actual); break;
+    case CB_LABEL_ADD: s=cb_domain_plan_label_add(v,supplied_id,&values,command->board_id,command->expected,command->as.label.name,out,actual); break;
+    case CB_LABEL_UPDATE: s=cb_domain_plan_label_update(v,command->board_id,command->entity_id,command->expected,command->as.label.name,out,actual); break;
+    case CB_LABEL_DELETE: s=cb_domain_plan_label_delete(v,command->board_id,command->entity_id,command->expected,supplied_time,&values,out,actual); break;
+    case CB_CARD_CREATE: s=cb_domain_plan_card_create(v,supplied_id,&values,supplied_time,&values,command->board_id,&command->as.card_create,out); break;
+    case CB_CARD_UPDATE: s=cb_domain_plan_card_update(v,command->entity_id,command->expected,&command->as.card_update,supplied_id,&values,supplied_time,&values,out,actual); break;
+    case CB_CARD_MOVE: s=cb_domain_plan_card_move(v,command->entity_id,command->expected,command->as.card_move.destination,command->as.card_move.anchor,supplied_time,&values,out,actual); break;
+    case CB_CARD_DELETE: s=cb_domain_plan_card_delete(v,command->entity_id,command->expected,out,actual); break;
+    default: s=CB_PLAN_INVALID; break;
+    }
+    *needed=values.needed;
+    return s;
 }

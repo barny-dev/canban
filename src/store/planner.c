@@ -6,14 +6,6 @@ static size_t boards(const void *p) { return cb_state_board_count(p); }
 static size_t cards(const void *p) { return cb_state_card_count(p); }
 static yyjson_val *board_at(const void *p,size_t i) { return cb_state_board_at(p,i); }
 static yyjson_val *card_at(const void *p,size_t i) { return cb_state_card_at(p,i); }
-static cb_domain_view view(const cb_store_core *core)
-{ cb_domain_view v={core->state,boards,cards,board_at,card_at}; return v; }
-typedef struct random_input { cb_random_fn fn; void *ctx; } random_input;
-typedef struct clock_input { cb_clock_fn fn; void *ctx; } clock_input;
-static int get_random(void *p,unsigned char *out,size_t n)
-{ random_input *r=p; return r->fn(r->ctx,out,n)==CB_FS_OK?0:1; }
-static int get_clock(void *p,char out[21])
-{ clock_input *c=p; return c->fn(c->ctx,out)==CB_FS_OK?0:1; }
 static cb_plan_status wrap(const cb_store_core *core,cb_domain_plan *domain,cb_plan_status status,cb_plan **out)
 {
     if (status!=CB_PLAN_OK) return status;
@@ -21,42 +13,69 @@ static cb_plan_status wrap(const cb_store_core *core,cb_domain_plan *domain,cb_p
     if (!plan) { cb_domain_plan_destroy(domain); return CB_PLAN_NO_MEMORY; }
     plan->domain=domain; plan->origin=core; plan->base_sequence=core->writer.sequence; *out=plan; return CB_PLAN_OK;
 }
-#define BEGIN() do { if (out) *out=NULL; if (!core || !core->state || !out) return CB_PLAN_INVALID; } while (0); cb_domain_view v=view(core); cb_domain_plan *d=NULL; cb_plan_status s
-#define END() return wrap(core,d,s,out)
+cb_plan_status cb_plan_command(const cb_store_core *core,const cb_command *command,
+    cb_random_fn rnd,void *rctx,cb_clock_fn clock,void *cctx,cb_plan **out,uint64_t *actual)
+{
+    if (out) *out=NULL;
+    if (actual) *actual=0;
+    if (!core || !core->state || !command || !out || !actual) return CB_PLAN_INVALID;
+    cb_domain_view v={core->state,boards,cards,board_at,card_at};
+    cb_domain_inputs in={0}; unsigned char *ids=NULL; cb_domain_plan *d=NULL;
+    cb_domain_needed need; cb_plan_status s;
+    for (;;) {
+        s=cb_domain_plan_command(&v,command,&in,&need,&d,actual);
+        if (s!=CB_PLAN_IO || need==CB_DOMAIN_NOTHING) break;
+        if (need==CB_DOMAIN_ID) {
+            if (!rnd) { s=CB_PLAN_IO; break; }
+            if (in.id_count>=SIZE_MAX/16) { s=CB_PLAN_NO_MEMORY; break; }
+            unsigned char *next=realloc(ids,(in.id_count+1)*16);
+            if (!next) { s=CB_PLAN_NO_MEMORY; break; }
+            ids=next;
+            if (rnd(rctx,ids+in.id_count*16,16)!=CB_FS_OK) { s=CB_PLAN_IO; break; }
+            ++in.id_count; in.random_bytes=ids;
+        } else {
+            if (!clock || clock(cctx,in.timestamp)!=CB_FS_OK) { s=CB_PLAN_IO; break; }
+            in.has_timestamp=1;
+        }
+    }
+    free(ids); return wrap(core,d,s,out);
+}
+#define RUN() return cb_plan_command(core,&command,rnd,rctx,clock,cctx,out,actual)
+#define DECLARE(kind_value) cb_command command={0}; command.kind=kind_value; cb_random_fn rnd=NULL; void *rctx=NULL; cb_clock_fn clock=NULL; void *cctx=NULL
 cb_plan_status cb_plan_board_create(const cb_store_core *core,cb_random_fn fn,void *ctx,cb_slice p,cb_slice n,cb_slice desc,cb_plan **out)
-{ BEGIN(); random_input r={fn,ctx}; if (!fn) return CB_PLAN_INVALID; s=cb_domain_plan_board_create(&v,get_random,&r,p,n,desc,&d); END(); }
+{ uint64_t value=0,*actual=&value; DECLARE(CB_BOARD_CREATE); rnd=fn; rctx=ctx; command.as.board_create.prefix=p; command.as.board_create.name=n; command.as.board_create.description=desc; if (!fn) { if (out) *out=NULL; return CB_PLAN_INVALID; } RUN(); }
 cb_plan_status cb_plan_board_create_with_config(const cb_store_core *core,cb_random_fn fn,void *ctx,cb_slice p,cb_slice n,cb_slice desc,const cb_slice *config,cb_plan **out)
-{ BEGIN(); random_input r={fn,ctx}; if (!fn) return CB_PLAN_INVALID; s=cb_domain_plan_board_create_with_config(&v,get_random,&r,p,n,desc,config,&d); END(); }
+{ uint64_t value=0,*actual=&value; DECLARE(CB_BOARD_CREATE); rnd=fn; rctx=ctx; command.as.board_create.prefix=p; command.as.board_create.name=n; command.as.board_create.description=desc; command.as.board_create.config_json=config; if (!fn) { if (out) *out=NULL; return CB_PLAN_INVALID; } RUN(); }
 cb_plan_status cb_plan_board_update(const cb_store_core *core,const char *id,cb_expected_revision rev,const cb_slice *name,const cb_slice *desc,cb_plan **out,uint64_t *actual)
-{ BEGIN(); s=cb_domain_plan_board_update(&v,id,rev,name,desc,&d,actual); END(); }
+{ DECLARE(CB_BOARD_UPDATE); command.board_id=id; command.expected=rev; command.as.board_update.name=name; command.as.board_update.description=desc; RUN(); }
 cb_plan_status cb_plan_board_update_with_config(const cb_store_core *core,const char *id,cb_expected_revision rev,const cb_slice *name,const cb_slice *desc,cb_optional_text_update config,cb_plan **out,uint64_t *actual)
-{ BEGIN(); s=cb_domain_plan_board_update_with_config(&v,id,rev,name,desc,config,&d,actual); END(); }
+{ DECLARE(CB_BOARD_UPDATE); command.board_id=id; command.expected=rev; command.as.board_update.name=name; command.as.board_update.description=desc; command.as.board_update.config_json=config; RUN(); }
 cb_plan_status cb_plan_board_delete(const cb_store_core *core,const char *id,cb_expected_revision rev,cb_plan **out,uint64_t *actual)
-{ BEGIN(); s=cb_domain_plan_board_delete(&v,id,rev,&d,actual); END(); }
+{ DECLARE(CB_BOARD_DELETE); command.board_id=id; command.expected=rev; RUN(); }
 cb_plan_status cb_plan_column_add(const cb_store_core *core,cb_random_fn fn,void *ctx,const char *id,cb_expected_revision rev,cb_slice name,uint64_t limit,cb_position_anchor a,cb_plan **out,uint64_t *actual)
-{ BEGIN(); random_input r={fn,ctx}; if (!fn) return CB_PLAN_INVALID; s=cb_domain_plan_column_add(&v,get_random,&r,id,rev,name,limit,a,&d,actual); END(); }
+{ DECLARE(CB_COLUMN_ADD); rnd=fn; rctx=ctx; command.board_id=id; command.expected=rev; command.as.column_add.name=name; command.as.column_add.wip_limit=limit; command.as.column_add.anchor=a; RUN(); }
 cb_plan_status cb_plan_column_update(const cb_store_core *core,const char *board,const char *id,cb_expected_revision rev,const cb_slice *name,cb_limit_update limit,cb_plan **out,uint64_t *actual)
-{ BEGIN(); s=cb_domain_plan_column_update(&v,board,id,rev,name,limit,&d,actual); END(); }
+{ DECLARE(CB_COLUMN_UPDATE); command.board_id=board; command.entity_id=id; command.expected=rev; command.as.column_update.name=name; command.as.column_update.limit=limit; RUN(); }
 cb_plan_status cb_plan_column_move(const cb_store_core *core,const char *board,const char *id,cb_expected_revision rev,cb_position_anchor a,cb_plan **out,uint64_t *actual)
-{ BEGIN(); s=cb_domain_plan_column_move(&v,board,id,rev,a,&d,actual); END(); }
+{ DECLARE(CB_COLUMN_MOVE); command.board_id=board; command.entity_id=id; command.expected=rev; command.as.column_move.anchor=a; RUN(); }
 cb_plan_status cb_plan_column_delete(const cb_store_core *core,const char *board,const char *id,cb_expected_revision rev,const char *dest,cb_clock_fn fn,void *ctx,cb_plan **out,uint64_t *actual)
-{ BEGIN(); clock_input c={fn,ctx}; s=cb_domain_plan_column_delete(&v,board,id,rev,dest,fn?get_clock:NULL,&c,&d,actual); END(); }
+{ DECLARE(CB_COLUMN_DELETE); clock=fn; cctx=ctx; command.board_id=board; command.entity_id=id; command.expected=rev; command.as.column_delete.destination=dest; RUN(); }
 cb_plan_status cb_plan_label_add(const cb_store_core *core,cb_random_fn fn,void *ctx,const char *board,cb_expected_revision rev,cb_slice name,cb_plan **out,uint64_t *actual)
-{ BEGIN(); random_input r={fn,ctx}; if (!fn) return CB_PLAN_INVALID; s=cb_domain_plan_label_add(&v,get_random,&r,board,rev,name,&d,actual); END(); }
+{ DECLARE(CB_LABEL_ADD); rnd=fn; rctx=ctx; command.board_id=board; command.expected=rev; command.as.label.name=name; RUN(); }
 cb_plan_status cb_plan_label_update(const cb_store_core *core,const char *board,const char *id,cb_expected_revision rev,cb_slice name,cb_plan **out,uint64_t *actual)
-{ BEGIN(); s=cb_domain_plan_label_update(&v,board,id,rev,name,&d,actual); END(); }
+{ DECLARE(CB_LABEL_UPDATE); command.board_id=board; command.entity_id=id; command.expected=rev; command.as.label.name=name; RUN(); }
 cb_plan_status cb_plan_label_delete(const cb_store_core *core,const char *board,const char *id,cb_expected_revision rev,cb_clock_fn fn,void *ctx,cb_plan **out,uint64_t *actual)
-{ BEGIN(); clock_input c={fn,ctx}; s=cb_domain_plan_label_delete(&v,board,id,rev,fn?get_clock:NULL,&c,&d,actual); END(); }
-cb_plan_status cb_plan_card_create(const cb_store_core *core,cb_random_fn rnd,void *rctx,cb_clock_fn clk,void *cctx,const char *board,const cb_card_create_request *req,cb_plan **out)
-{ BEGIN(); random_input r={rnd,rctx}; clock_input c={clk,cctx}; if (!rnd) return CB_PLAN_INVALID; s=cb_domain_plan_card_create(&v,get_random,&r,clk?get_clock:NULL,&c,board,req,&d); END(); }
-cb_plan_status cb_plan_card_update(const cb_store_core *core,const char *id,cb_expected_revision rev,const cb_card_update_request *req,cb_random_fn rnd,void *rctx,cb_clock_fn clk,void *cctx,cb_plan **out,uint64_t *actual)
-{ BEGIN(); random_input r={rnd,rctx}; clock_input c={clk,cctx}; s=cb_domain_plan_card_update(&v,id,rev,req,rnd?get_random:NULL,&r,clk?get_clock:NULL,&c,&d,actual); END(); }
+{ DECLARE(CB_LABEL_DELETE); clock=fn; cctx=ctx; command.board_id=board; command.entity_id=id; command.expected=rev; RUN(); }
+cb_plan_status cb_plan_card_create(const cb_store_core *core,cb_random_fn fn,void *ctx,cb_clock_fn clk,void *c, const char *board,const cb_card_create_request *req,cb_plan **out)
+{ uint64_t value=0,*actual=&value; DECLARE(CB_CARD_CREATE); if (!req || !fn) { if (out) *out=NULL; return CB_PLAN_INVALID; } rnd=fn; rctx=ctx; clock=clk; cctx=c; command.board_id=board; command.as.card_create=*req; RUN(); }
+cb_plan_status cb_plan_card_update(const cb_store_core *core,const char *id,cb_expected_revision rev,const cb_card_update_request *req,cb_random_fn fn,void *ctx,cb_clock_fn clk,void *c,cb_plan **out,uint64_t *actual)
+{ DECLARE(CB_CARD_UPDATE); if (!req) { if (out) *out=NULL; if (actual) *actual=0; return CB_PLAN_INVALID; } rnd=fn; rctx=ctx; clock=clk; cctx=c; command.entity_id=id; command.expected=rev; command.as.card_update=*req; RUN(); }
 cb_plan_status cb_plan_card_move(const cb_store_core *core,const char *id,cb_expected_revision rev,const char *dest,cb_position_anchor a,cb_clock_fn fn,void *ctx,cb_plan **out,uint64_t *actual)
-{ BEGIN(); clock_input c={fn,ctx}; s=cb_domain_plan_card_move(&v,id,rev,dest,a,fn?get_clock:NULL,&c,&d,actual); END(); }
+{ DECLARE(CB_CARD_MOVE); clock=fn; cctx=ctx; command.entity_id=id; command.expected=rev; command.as.card_move.destination=dest; command.as.card_move.anchor=a; RUN(); }
 cb_plan_status cb_plan_card_delete(const cb_store_core *core,const char *id,cb_expected_revision rev,cb_plan **out,uint64_t *actual)
-{ BEGIN(); s=cb_domain_plan_card_delete(&v,id,rev,&d,actual); END(); }
-#undef BEGIN
-#undef END
+{ DECLARE(CB_CARD_DELETE); command.entity_id=id; command.expected=rev; RUN(); }
+#undef RUN
+#undef DECLARE
 const char *cb_plan_changes(const cb_plan *p,size_t *length)
 { if (length) *length=p?p->size:0; return p?p->payload:NULL; }
 const char *cb_plan_primary_id(const cb_plan *p) { return p?p->domain->primary:NULL; }
