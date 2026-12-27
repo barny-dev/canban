@@ -68,6 +68,12 @@ static void run(int by_count)
         assert(frontier(fs)==100);
         assert(cb_store_maintenance_deadline(store,&present,&deadline)==CB_OK && !present);
     }
-    assert(cb_store_close(store)==CB_OK); cb_sim_fs_destroy(sim);
+    /* A subsequent dirty close must materialize the latest transaction. */
+    cb_slice close_name=SLICE("Before close");
+    memset(&command,0,sizeof(command)); command.kind=CB_BOARD_UPDATE; command.board_id=board;
+    command.as.board_update.name=&close_name;
+    assert(cb_store_execute(store,&command,&result)==CB_OK && !result.no_op);
+    uint64_t close_sequence=result.sequence; cb_commit_result_free(&result);
+    assert(cb_store_close(store)==CB_OK && frontier(fs)==close_sequence); cb_sim_fs_destroy(sim);
 }
 int main(void) { run(0); run(1); return 0; }

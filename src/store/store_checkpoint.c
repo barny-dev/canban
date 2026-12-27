@@ -236,7 +236,7 @@ cb_status cb_store_maintenance_deadline(const cb_store *s,int *present,uint64_t 
     if (!s || !s->core || !present || !deadline) return CB_INVALID_ARGUMENT;
     *present=s->dirty_transactions!=0;
     *deadline=0;
-    if (*present && s->dirty_since_valid) {
+    if (*present && s->dirty_since_valid && s->dirty_transactions<CB_CHECKPOINT_TRANSACTION_LIMIT) {
         *deadline=s->dirty_since>UINT64_MAX-CB_CHECKPOINT_DELAY_SECONDS
             ? UINT64_MAX : s->dirty_since+CB_CHECKPOINT_DELAY_SECONDS;
     }
