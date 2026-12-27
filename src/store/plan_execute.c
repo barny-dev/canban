@@ -4,13 +4,35 @@
 #include <stdlib.h>
 #include <string.h>
 
+static char *encode_changes(const cb_plan *plan,size_t *size)
+{
+    yyjson_mut_doc *doc=yyjson_mut_doc_new(NULL);
+    if (!doc) return NULL;
+    yyjson_mut_val *root=yyjson_mut_obj(doc),*array=yyjson_mut_arr(doc);
+    int ok=root && array && yyjson_mut_obj_add_val(doc,root,"changes",array);
+    for (size_t i=0;i<plan->change_count && ok;++i) {
+        const cb_planned_change *c=&plan->changes[i];
+        yyjson_mut_val *entry=yyjson_mut_obj(doc);
+        yyjson_mut_val *image=c->is_delete?NULL:yyjson_mut_val_mut_copy(doc,c->image);
+        ok=entry && yyjson_mut_obj_add_strcpy(doc,entry,"type",c->is_card?"card":"board") &&
+            yyjson_mut_obj_add_strcpy(doc,entry,"action",c->is_delete?"delete":"put") &&
+            yyjson_mut_obj_add_strcpy(doc,entry,"board_id",c->board_id) &&
+            (!c->is_card || yyjson_mut_obj_add_strcpy(doc,entry,"card_id",c->card_id)) &&
+            (c->is_delete || (image && yyjson_mut_obj_add_val(doc,entry,"image",image))) &&
+            yyjson_mut_arr_append(array,entry);
+    }
+    char *payload=NULL;
+    if (ok) { yyjson_mut_doc_set_root(doc,root); payload=yyjson_mut_write(doc,0,size); }
+    yyjson_mut_doc_free(doc); return payload;
+}
+
 cb_plan_status cb_plan_prepare(const cb_store_core *store,cb_plan *plan)
 {
     if (!store || !store->state || !plan) return CB_PLAN_INVALID;
     if (plan->origin!=store || plan->base_sequence!=store->writer.sequence) return CB_PLAN_CONFLICT;
     if (plan->no_op || plan->candidate) return CB_PLAN_OK;
-    if (!plan->changes) return CB_PLAN_INVALID;
-    size_t size=0; char *payload=yyjson_mut_write(plan->changes,0,&size);
+    if (!plan->images || !plan->changes || !plan->change_count) return CB_PLAN_INVALID;
+    size_t size=0; char *payload=encode_changes(plan,&size);
     if (!payload) return CB_PLAN_NO_MEMORY;
     if (size>CB_JOURNAL_MAX_PAYLOAD) { free(payload); return CB_PLAN_TOO_LARGE; }
     cb_state *candidate=cb_state_clone(store->state);

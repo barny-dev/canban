@@ -19,8 +19,10 @@ int main(void)
     unsigned a=0,b=0; cb_plan *first=NULL,*second=NULL;
     assert(cb_plan_board_create(&core,random_id,&a,SLICE("CB"),SLICE("Board"),SLICE(""),&first)==CB_PLAN_OK);
     assert(cb_plan_board_create(&core,random_id,&b,SLICE("CB"),SLICE("Board"),SLICE(""),&second)==CB_PLAN_OK);
-    assert(first->changes && second->changes && !first->candidate && !first->payload);
-    size_t an=0,bn=0; char *ap=yyjson_mut_write(first->changes,0,&an),*bp=yyjson_mut_write(second->changes,0,&bn);
+    assert(first->change_count==1 && second->change_count==1 && !first->candidate && !first->payload);
+    assert(!first->changes[0].is_card && !first->changes[0].is_delete);
+    assert(!strcmp(first->changes[0].board_id,second->changes[0].board_id));
+    size_t an=0,bn=0; char *ap=yyjson_mut_val_write(first->changes[0].image,0,&an),*bp=yyjson_mut_val_write(second->changes[0].image,0,&bn);
     assert(ap && bp && an==bn && !memcmp(ap,bp,an));
     free(ap); free(bp);
     assert(cb_state_board_count(core.state)==0);

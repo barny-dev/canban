@@ -11,7 +11,7 @@
 
 static int read_clock(cb_clock_fn clock,void *ctx,char now[21]);
 static int later_timestamp(const char now[21],yyjson_val *card,char out[31]);
-typedef struct builder { yyjson_mut_doc *doc; yyjson_mut_val *changes; } builder;
+typedef struct builder { yyjson_mut_doc *doc; cb_planned_change *changes; size_t count,capacity; } builder;
 static yyjson_val *find_board(const cb_state *state,const char *id)
 { return cb_state_find_board(state,id); }
 static int valid_id(const char *id) { return id && strlen(id)==32 && cb_valid_id(id,32); }
@@ -62,28 +62,30 @@ static int equal_prefix(yyjson_val *v,cb_slice s)
 }
 static int builder_init(builder *b)
 {
-    b->doc=yyjson_mut_doc_new(NULL); if (!b->doc) return 0;
-    yyjson_mut_val *root=yyjson_mut_obj(b->doc); b->changes=yyjson_mut_arr(b->doc);
-    if (!root || !b->changes || !yyjson_mut_obj_add_val(b->doc,root,"changes",b->changes)) {
-        yyjson_mut_doc_free(b->doc); b->doc=NULL; return 0;
-    }
-    yyjson_mut_doc_set_root(b->doc,root); return 1;
+    b->doc=yyjson_mut_doc_new(NULL); return b->doc!=NULL;
 }
+static void builder_free(builder *b)
+{ yyjson_mut_doc_free(b->doc); free(b->changes); b->doc=NULL; b->changes=NULL; }
 static int add_change(builder *b,int card,int deletion,const char *board,const char *id,yyjson_mut_val *image)
 {
-    yyjson_mut_val *v=yyjson_mut_obj(b->doc); if (!v) return 0;
-    if (!yyjson_mut_obj_add_strcpy(b->doc,v,"type",card?"card":"board") ||
-        !yyjson_mut_obj_add_strcpy(b->doc,v,"action",deletion?"delete":"put") ||
-        !yyjson_mut_obj_add_strcpy(b->doc,v,"board_id",board) ||
-        (card && !yyjson_mut_obj_add_strcpy(b->doc,v,"card_id",id)) ||
-        (!deletion && !yyjson_mut_obj_add_val(b->doc,v,"image",image))) return 0;
-    return yyjson_mut_arr_append(b->changes,v);
+    if (b->count==b->capacity) {
+        if (b->capacity>SIZE_MAX/2/sizeof(*b->changes)) return 0;
+        size_t cap=b->capacity?b->capacity*2:8;
+        cb_planned_change *items=realloc(b->changes,cap*sizeof(*items));
+        if (!items) return 0;
+        b->changes=items; b->capacity=cap;
+    }
+    cb_planned_change *v=&b->changes[b->count++];
+    v->is_card=card; v->is_delete=deletion; memcpy(v->board_id,board,33);
+    if (card) memcpy(v->card_id,id,33); else v->card_id[0]='\0';
+    v->image=image; return 1;
 }
 static cb_plan_status finish(const cb_store_core *store,builder *b,const char *id,cb_plan **out)
 {
     cb_plan *plan=calloc(1,sizeof(*plan));
-    if (!plan) { yyjson_mut_doc_free(b->doc); b->doc=NULL; return CB_PLAN_NO_MEMORY; }
-    plan->changes=b->doc; b->doc=NULL;
+    if (!plan) { builder_free(b); return CB_PLAN_NO_MEMORY; }
+    plan->images=b->doc; plan->changes=b->changes; plan->change_count=b->count;
+    b->doc=NULL; b->changes=NULL;
     memcpy(plan->primary,id,33); plan->origin=store; plan->base_sequence=store->writer.sequence;
     *out=plan; return CB_PLAN_OK;
 }
@@ -128,7 +130,7 @@ cb_plan_status cb_plan_board_create(const cb_store_core *store,cb_random_fn rand
         ok=column && yyjson_mut_obj_add_strcpy(b.doc,column,"id",ids[i+1]) &&
            yyjson_mut_obj_add_strcpy(b.doc,column,"name",defaults[i]) && yyjson_mut_arr_append(columns,column);
     }
-    if (!ok || !add_change(&b,0,0,ids[0],NULL,image)) { yyjson_mut_doc_free(b.doc); return CB_PLAN_NO_MEMORY; }
+    if (!ok || !add_change(&b,0,0,ids[0],NULL,image)) { builder_free(&b); return CB_PLAN_NO_MEMORY; }
     return finish(store,&b,ids[0],out);
 }
 cb_plan_status cb_plan_board_update(const cb_store_core *store,const char *id,cb_expected_revision expected,
@@ -151,7 +153,7 @@ cb_plan_status cb_plan_board_update(const cb_store_core *store,const char *id,cb
     yyjson_mut_val *image=yyjson_val_mut_copy(b.doc,board);
     int ok=image && (!name || put_slice(b.doc,image,"name",*name)) &&
            (!description || put_slice(b.doc,image,"description",*description)) && put_uint(b.doc,image,"revision",revision+1);
-    if (!ok || !add_change(&b,0,0,id,NULL,image)) { yyjson_mut_doc_free(b.doc); return CB_PLAN_NO_MEMORY; }
+    if (!ok || !add_change(&b,0,0,id,NULL,image)) { builder_free(&b); return CB_PLAN_NO_MEMORY; }
     return finish(store,&b,id,out);
 }
 cb_plan_status cb_plan_board_delete(const cb_store_core *store,const char *id,cb_expected_revision expected,
@@ -169,14 +171,14 @@ cb_plan_status cb_plan_board_delete(const cb_store_core *store,const char *id,cb
         yyjson_val *c=cb_state_card_at(state,i);
         if (!strcmp(yyjson_get_str(yyjson_obj_get(c,"board_id")),id) &&
             !add_change(&b,1,1,id,yyjson_get_str(yyjson_obj_get(c,"id")),NULL)) {
-            yyjson_mut_doc_free(b.doc); return CB_PLAN_NO_MEMORY;
+            builder_free(&b); return CB_PLAN_NO_MEMORY;
         }
     }
-    if (!add_change(&b,0,1,id,NULL,NULL)) { yyjson_mut_doc_free(b.doc); return CB_PLAN_NO_MEMORY; }
+    if (!add_change(&b,0,1,id,NULL,NULL)) { builder_free(&b); return CB_PLAN_NO_MEMORY; }
     return finish(store,&b,id,out);
 }
 void cb_plan_destroy(cb_plan *plan)
-{ if (plan) { yyjson_mut_doc_free(plan->changes); cb_state_destroy(plan->candidate); free(plan->payload); free(plan); } }
+{ if (plan) { yyjson_mut_doc_free(plan->images); free(plan->changes); cb_state_destroy(plan->candidate); free(plan->payload); free(plan); } }
 
 static cb_plan_status board_target(const cb_store_core *store,const char *id,cb_expected_revision expected,
                                     cb_plan **out,uint64_t *actual,yyjson_val **board)
@@ -249,7 +251,7 @@ cb_plan_status cb_plan_column_add(const cb_store_core *store,cb_random_fn random
     int ok=image && column && arr && yyjson_mut_obj_add_strcpy(b.doc,column,"id",id) &&
         put_slice(b.doc,column,"name",name) && put_limit(b.doc,column,limit) &&
         yyjson_mut_arr_insert(arr,column,pos) && put_uint(b.doc,image,"revision",*actual+1);
-    if (!ok || !add_change(&b,0,0,board_id,NULL,image)) { yyjson_mut_doc_free(b.doc); return CB_PLAN_NO_MEMORY; }
+    if (!ok || !add_change(&b,0,0,board_id,NULL,image)) { builder_free(&b); return CB_PLAN_NO_MEMORY; }
     return finish(store,&b,id,out);
 }
 cb_plan_status cb_plan_column_update(const cb_store_core *store,const char *board_id,const char *column_id,
@@ -271,7 +273,7 @@ cb_plan_status cb_plan_column_update(const cb_store_core *store,const char *boar
     yyjson_mut_val *image=yyjson_val_mut_copy(b.doc,board),*arr=image?yyjson_mut_obj_get(image,"columns"):NULL;
     yyjson_mut_val *item=arr?yyjson_mut_arr_get(arr,index):NULL;
     int ok=item && (!name || put_slice(b.doc,item,"name",*name)) && (!limit.present || put_limit(b.doc,item,limit.value)) && put_uint(b.doc,image,"revision",*actual+1);
-    if (!ok || !add_change(&b,0,0,board_id,NULL,image)) { yyjson_mut_doc_free(b.doc); return CB_PLAN_NO_MEMORY; }
+    if (!ok || !add_change(&b,0,0,board_id,NULL,image)) { builder_free(&b); return CB_PLAN_NO_MEMORY; }
     return finish(store,&b,column_id,out);
 }
 cb_plan_status cb_plan_column_move(const cb_store_core *store,const char *board_id,const char *column_id,
@@ -290,7 +292,7 @@ cb_plan_status cb_plan_column_move(const cb_store_core *store,const char *board_
     yyjson_mut_val *image=yyjson_val_mut_copy(b.doc,board),*arr=image?yyjson_mut_obj_get(image,"columns"):NULL;
     yyjson_mut_val *item=arr?yyjson_mut_arr_remove(arr,old):NULL;
     int ok=item && yyjson_mut_arr_insert(arr,item,pos) && put_uint(b.doc,image,"revision",*actual+1);
-    if (!ok || !add_change(&b,0,0,board_id,NULL,image)) { yyjson_mut_doc_free(b.doc); return CB_PLAN_NO_MEMORY; }
+    if (!ok || !add_change(&b,0,0,board_id,NULL,image)) { builder_free(&b); return CB_PLAN_NO_MEMORY; }
     return finish(store,&b,column_id,out);
 }
 
@@ -310,7 +312,7 @@ cb_plan_status cb_plan_label_add(const cb_store_core *store,cb_random_fn random,
     yyjson_mut_val *arr=image?yyjson_mut_obj_get(image,"labels"):NULL;
     int ok=image && label && arr && yyjson_mut_obj_add_strcpy(b.doc,label,"id",id) &&
         put_slice(b.doc,label,"name",name) && yyjson_mut_arr_append(arr,label) && put_uint(b.doc,image,"revision",*actual+1);
-    if (!ok || !add_change(&b,0,0,board_id,NULL,image)) { yyjson_mut_doc_free(b.doc); return CB_PLAN_NO_MEMORY; }
+    if (!ok || !add_change(&b,0,0,board_id,NULL,image)) { builder_free(&b); return CB_PLAN_NO_MEMORY; }
     return finish(store,&b,id,out);
 }
 cb_plan_status cb_plan_label_update(const cb_store_core *store,const char *board_id,const char *label_id,
@@ -328,7 +330,7 @@ cb_plan_status cb_plan_label_update(const cb_store_core *store,const char *board
     yyjson_mut_val *image=yyjson_val_mut_copy(b.doc,board),*arr=image?yyjson_mut_obj_get(image,"labels"):NULL;
     yyjson_mut_val *item=arr?yyjson_mut_arr_get(arr,index):NULL;
     int ok=item && put_slice(b.doc,item,"name",name) && put_uint(b.doc,image,"revision",*actual+1);
-    if (!ok || !add_change(&b,0,0,board_id,NULL,image)) { yyjson_mut_doc_free(b.doc); return CB_PLAN_NO_MEMORY; }
+    if (!ok || !add_change(&b,0,0,board_id,NULL,image)) { builder_free(&b); return CB_PLAN_NO_MEMORY; }
     return finish(store,&b,label_id,out);
 }
 static size_t string_index(yyjson_val *array,const char *value)
@@ -354,23 +356,23 @@ cb_plan_status cb_plan_label_delete(const cb_store_core *store,const char *board
         yyjson_val *card_labels=yyjson_obj_get(card,"labels"); size_t pos=string_index(card_labels,label_id);
         if (pos==yyjson_arr_size(card_labels)) continue;
         uint64_t revision=yyjson_get_uint(yyjson_obj_get(card,"revision"));
-        if (revision==CB_JOURNAL_MAX_SEQUENCE) { yyjson_mut_doc_free(b.doc); return CB_PLAN_EXHAUSTED; }
+        if (revision==CB_JOURNAL_MAX_SEQUENCE) { builder_free(&b); return CB_PLAN_EXHAUSTED; }
         if (!have_time) {
-            if (!read_clock(clock,clock_ctx,now)) { yyjson_mut_doc_free(b.doc); return CB_PLAN_IO; }
+            if (!read_clock(clock,clock_ctx,now)) { builder_free(&b); return CB_PLAN_IO; }
             have_time=1;
         }
         yyjson_mut_val *image=yyjson_val_mut_copy(b.doc,card),*arr=image?yyjson_mut_obj_get(image,"labels"):NULL;
         char stamp[31];
-        if (!later_timestamp(now,card,stamp)) { yyjson_mut_doc_free(b.doc); return CB_PLAN_EXHAUSTED; }
+        if (!later_timestamp(now,card,stamp)) { builder_free(&b); return CB_PLAN_EXHAUSTED; }
         cb_slice timestamp={stamp,30};
         int ok=arr && yyjson_mut_arr_remove(arr,pos) && put_uint(b.doc,image,"revision",revision+1) &&
                put_slice(b.doc,image,"updated_at",timestamp);
         const char *card_id=yyjson_get_str(yyjson_obj_get(card,"id"));
-        if (!ok || !add_change(&b,1,0,board_id,card_id,image)) { yyjson_mut_doc_free(b.doc); return CB_PLAN_NO_MEMORY; }
+        if (!ok || !add_change(&b,1,0,board_id,card_id,image)) { builder_free(&b); return CB_PLAN_NO_MEMORY; }
     }
     yyjson_mut_val *image=yyjson_val_mut_copy(b.doc,board),*arr=image?yyjson_mut_obj_get(image,"labels"):NULL;
     int ok=arr && yyjson_mut_arr_remove(arr,index) && put_uint(b.doc,image,"revision",*actual+1);
-    if (!ok || !add_change(&b,0,0,board_id,NULL,image)) { yyjson_mut_doc_free(b.doc); return CB_PLAN_NO_MEMORY; }
+    if (!ok || !add_change(&b,0,0,board_id,NULL,image)) { builder_free(&b); return CB_PLAN_NO_MEMORY; }
     return finish(store,&b,label_id,out);
 }
 
@@ -498,7 +500,7 @@ cb_plan_status cb_plan_card_create(const cb_store_core *store,cb_random_fn rando
     if (rebalance) for (size_t i=0;i<count;++i) {
         uint64_t next=((uint64_t)i+1)*1024; if (cards[i].position==next) continue;
         int ok=add_position_change(&b,board_id,cards[i].image,next,now);
-        if (ok<=0) { free(cards); yyjson_mut_doc_free(b.doc); return ok<0?CB_PLAN_EXHAUSTED:CB_PLAN_NO_MEMORY; }
+        if (ok<=0) { free(cards); builder_free(&b); return ok<0?CB_PLAN_EXHAUSTED:CB_PLAN_NO_MEMORY; }
     }
     free(cards);
     yyjson_mut_val *image=yyjson_mut_obj(b.doc),*card_labels=yyjson_mut_arr(b.doc),*checklist=yyjson_mut_arr(b.doc);
@@ -513,10 +515,10 @@ cb_plan_status cb_plan_card_create(const cb_store_core *store,cb_random_fn rando
     for (size_t i=0;i<request->label_count && ok;++i) {
         yyjson_mut_val *label=yyjson_mut_strcpy(b.doc,request->labels[i]); ok=label && yyjson_mut_arr_append(card_labels,label);
     }
-    if (!ok || !add_change(&b,1,0,board_id,id,image)) { yyjson_mut_doc_free(b.doc); return CB_PLAN_NO_MEMORY; }
+    if (!ok || !add_change(&b,1,0,board_id,id,image)) { builder_free(&b); return CB_PLAN_NO_MEMORY; }
     yyjson_mut_val *updated=yyjson_val_mut_copy(b.doc,board);
     if (!updated || !put_uint(b.doc,updated,"revision",revision+1) || !put_uint(b.doc,updated,"next_card_number",number+1) ||
-        !add_change(&b,0,0,board_id,NULL,updated)) { yyjson_mut_doc_free(b.doc); return CB_PLAN_NO_MEMORY; }
+        !add_change(&b,0,0,board_id,NULL,updated)) { builder_free(&b); return CB_PLAN_NO_MEMORY; }
     return finish(store,&b,id,out);
 }
 
@@ -600,7 +602,7 @@ cb_plan_status cb_plan_card_update(const cb_store_core *store,const char *card_i
     if (*actual==CB_JOURNAL_MAX_SEQUENCE) return CB_PLAN_EXHAUSTED;
     char now[21]; if (!read_clock(clock,clock_ctx,now)) return CB_PLAN_IO;
     builder b={0}; if (!builder_init(&b)) return CB_PLAN_NO_MEMORY;
-    char stamp[31]; if (!later_timestamp(now,card,stamp)) { yyjson_mut_doc_free(b.doc); return CB_PLAN_EXHAUSTED; }
+    char stamp[31]; if (!later_timestamp(now,card,stamp)) { builder_free(&b); return CB_PLAN_EXHAUSTED; }
     yyjson_mut_val *image=yyjson_val_mut_copy(b.doc,card); cb_slice time={stamp,30};
     int ok=image && (!request->title || put_slice(b.doc,image,"title",*request->title)) &&
         (!request->description || put_slice(b.doc,image,"description",*request->description)) &&
@@ -622,7 +624,7 @@ cb_plan_status cb_plan_card_update(const cb_store_core *store,const char *card_i
             const cb_checklist_update_item *item=&request->checklist[i]; const char *id=item->id;
             if (!id) {
                 s=make_id(store->state,random,random_ctx,(const char (*)[33])generated,generated_count,generated[generated_count]);
-                if (s!=CB_PLAN_OK) { yyjson_mut_doc_free(b.doc); return s; }
+                if (s!=CB_PLAN_OK) { builder_free(&b); return s; }
                 id=generated[generated_count++];
             }
             yyjson_mut_val *v=yyjson_mut_obj(b.doc);
@@ -631,7 +633,7 @@ cb_plan_status cb_plan_card_update(const cb_store_core *store,const char *card_i
         }
         if (ok) ok=yyjson_mut_obj_put(image,key,arr);
     }
-    if (!ok || !add_change(&b,1,0,board_id,card_id,image)) { yyjson_mut_doc_free(b.doc); return CB_PLAN_NO_MEMORY; }
+    if (!ok || !add_change(&b,1,0,board_id,card_id,image)) { builder_free(&b); return CB_PLAN_NO_MEMORY; }
     return finish(store,&b,card_id,out);
 }
 cb_plan_status cb_plan_card_delete(const cb_store_core *store,const char *card_id,cb_expected_revision expected,
@@ -641,7 +643,7 @@ cb_plan_status cb_plan_card_delete(const cb_store_core *store,const char *card_i
     if (s!=CB_PLAN_OK) return s;
     const char *board=yyjson_get_str(yyjson_obj_get(card,"board_id"));
     builder b={0}; if (!builder_init(&b)) return CB_PLAN_NO_MEMORY;
-    if (!add_change(&b,1,1,board,card_id,NULL)) { yyjson_mut_doc_free(b.doc); return CB_PLAN_NO_MEMORY; }
+    if (!add_change(&b,1,1,board,card_id,NULL)) { builder_free(&b); return CB_PLAN_NO_MEMORY; }
     return finish(store,&b,card_id,out);
 }
 
@@ -687,14 +689,14 @@ cb_plan_status cb_plan_card_move(const cb_store_core *store,const char *card_id,
         uint64_t next_position=((uint64_t)i+1+(i>=index))*CB_POSITION_GAP;
         if (cards[i].position==next_position) continue;
         int ok=add_position_change(&b,board_id,cards[i].image,next_position,now);
-        if (ok<=0) { free(cards); yyjson_mut_doc_free(b.doc); return ok<0?CB_PLAN_EXHAUSTED:CB_PLAN_NO_MEMORY; }
+        if (ok<=0) { free(cards); builder_free(&b); return ok<0?CB_PLAN_EXHAUSTED:CB_PLAN_NO_MEMORY; }
     }
     free(cards);
-    char stamp[31]; if (!later_timestamp(now,card,stamp)) { yyjson_mut_doc_free(b.doc); return CB_PLAN_EXHAUSTED; }
+    char stamp[31]; if (!later_timestamp(now,card,stamp)) { builder_free(&b); return CB_PLAN_EXHAUSTED; }
     yyjson_mut_val *image=yyjson_val_mut_copy(b.doc,card); cb_slice time={stamp,30},dest={destination,32};
     int ok=image && put_slice(b.doc,image,"column_id",dest) && put_uint(b.doc,image,"position",position) &&
         put_uint(b.doc,image,"revision",*actual+1) && put_slice(b.doc,image,"updated_at",time);
-    if (!ok || !add_change(&b,1,0,board_id,card_id,image)) { yyjson_mut_doc_free(b.doc); return CB_PLAN_NO_MEMORY; }
+    if (!ok || !add_change(&b,1,0,board_id,card_id,image)) { builder_free(&b); return CB_PLAN_NO_MEMORY; }
     return finish(store,&b,card_id,out);
 }
 
@@ -739,25 +741,25 @@ cb_plan_status cb_plan_column_delete(const cb_store_core *store,const char *boar
         uint64_t position=((uint64_t)i+1)*CB_POSITION_GAP;
         if (target[i].position==position) continue;
         int ok=add_position_change(&b,board_id,target[i].image,position,now);
-        if (ok<=0) { free(source); free(target); yyjson_mut_doc_free(b.doc); return ok<0?CB_PLAN_EXHAUSTED:CB_PLAN_NO_MEMORY; }
+        if (ok<=0) { free(source); free(target); builder_free(&b); return ok<0?CB_PLAN_EXHAUSTED:CB_PLAN_NO_MEMORY; }
     }
     for (size_t i=0;i<source_count;++i) {
         uint64_t revision=yyjson_get_uint(yyjson_obj_get(source[i].image,"revision"));
-        if (revision==CB_JOURNAL_MAX_SEQUENCE) { free(source); free(target); yyjson_mut_doc_free(b.doc); return CB_PLAN_EXHAUSTED; }
+        if (revision==CB_JOURNAL_MAX_SEQUENCE) { free(source); free(target); builder_free(&b); return CB_PLAN_EXHAUSTED; }
         uint64_t position=rebalance?((uint64_t)target_count+i+1)*CB_POSITION_GAP:previous+((uint64_t)i+1)*CB_POSITION_GAP;
         char stamp[31];
-        if (!later_timestamp(now,source[i].image,stamp)) { free(source); free(target); yyjson_mut_doc_free(b.doc); return CB_PLAN_EXHAUSTED; }
+        if (!later_timestamp(now,source[i].image,stamp)) { free(source); free(target); builder_free(&b); return CB_PLAN_EXHAUSTED; }
         yyjson_mut_val *image=yyjson_val_mut_copy(b.doc,source[i].image); cb_slice time={stamp,30},dest={destination,32};
         int ok=image && put_slice(b.doc,image,"column_id",dest) && put_uint(b.doc,image,"position",position) &&
             put_uint(b.doc,image,"revision",revision+1) && put_slice(b.doc,image,"updated_at",time);
         if (!ok || !add_change(&b,1,0,board_id,source[i].id,image)) {
-            free(source); free(target); yyjson_mut_doc_free(b.doc); return CB_PLAN_NO_MEMORY;
+            free(source); free(target); builder_free(&b); return CB_PLAN_NO_MEMORY;
         }
     }
     free(source); free(target);
     yyjson_mut_val *image=yyjson_val_mut_copy(b.doc,board),*arr=image?yyjson_mut_obj_get(image,"columns"):NULL;
     int ok=arr && yyjson_mut_arr_remove(arr,source_index) && put_uint(b.doc,image,"revision",*actual+1);
-    if (!ok || !add_change(&b,0,0,board_id,NULL,image)) { yyjson_mut_doc_free(b.doc); return CB_PLAN_NO_MEMORY; }
+    if (!ok || !add_change(&b,0,0,board_id,NULL,image)) { builder_free(&b); return CB_PLAN_NO_MEMORY; }
     return finish(store,&b,column_id,out);
 }
 
@@ -786,19 +788,14 @@ cb_plan_status cb_plan_board_create_with_config(const cb_store_core *store,cb_ra
     cb_plan_status parsed; yyjson_doc *settings=read_config(config,&parsed); if (!settings) return parsed;
     cb_plan *initial=NULL; cb_plan_status status=cb_plan_board_create(store,random,ctx,prefix,name,description,&initial);
     if (status!=CB_PLAN_OK) { yyjson_doc_free(settings); return status; }
-    builder b={0}; b.doc=initial->changes; initial->changes=NULL;
-    yyjson_mut_val *root=b.doc?yyjson_mut_doc_get_root(b.doc):NULL;
-    b.changes=root?yyjson_mut_obj_get(root,"changes"):NULL;
-    yyjson_mut_val *change=b.changes?yyjson_mut_arr_get(b.changes,0):NULL;
-    yyjson_mut_val *image=change?yyjson_mut_obj_get(change,"image"):NULL;
-    yyjson_mut_val *key=b.doc?yyjson_mut_strcpy(b.doc,"config"):NULL;
-    yyjson_mut_val *value=b.doc?yyjson_val_mut_copy(b.doc,yyjson_doc_get_root(settings)):NULL;
-    char id[33]; memcpy(id,initial->primary,33); cb_plan_destroy(initial);
+    yyjson_mut_val *image=initial->change_count==1?initial->changes[0].image:NULL;
+    yyjson_mut_val *key=yyjson_mut_strcpy(initial->images,"config");
+    yyjson_mut_val *value=yyjson_val_mut_copy(initial->images,yyjson_doc_get_root(settings));
     yyjson_doc_free(settings);
-    if (!root || !image || !key || !value || !yyjson_mut_obj_put(image,key,value)) {
-        yyjson_mut_doc_free(b.doc); return CB_PLAN_NO_MEMORY;
+    if (!image || !key || !value || !yyjson_mut_obj_put(image,key,value)) {
+        cb_plan_destroy(initial); return CB_PLAN_NO_MEMORY;
     }
-    yyjson_mut_doc_set_root(b.doc,root); return finish(store,&b,id,out);
+    *out=initial; return CB_PLAN_OK;
 }
 cb_plan_status cb_plan_board_update_with_config(const cb_store_core *store,const char *id,cb_expected_revision expected,
     const cb_slice *name,const cb_slice *description,cb_optional_text_update config,cb_plan **out,uint64_t *actual)
@@ -823,6 +820,6 @@ cb_plan_status cb_plan_board_update_with_config(const cb_store_core *store,const
         (!name || put_slice(b.doc,image,"name",*name)) &&
         (!description || put_slice(b.doc,image,"description",*description)) && put_uint(b.doc,image,"revision",*actual+1);
     yyjson_doc_free(settings);
-    if (!ok || !add_change(&b,0,0,id,NULL,image)) { yyjson_mut_doc_free(b.doc); return CB_PLAN_NO_MEMORY; }
+    if (!ok || !add_change(&b,0,0,id,NULL,image)) { builder_free(&b); return CB_PLAN_NO_MEMORY; }
     return finish(store,&b,id,out);
 }
