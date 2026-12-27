@@ -1,6 +1,7 @@
 #include "canban/store.h"
 #include "store_internal.h"
 #include "planner.h"
+#include "planner_internal.h"
 #include "validation.h"
 #include <stdlib.h>
 #include <string.h>
@@ -89,6 +90,8 @@ cb_status cb_store_execute(cb_store *s,const cb_command *command,cb_commit_resul
     }
     out->actual_revision=actual;
     if (status!=CB_PLAN_OK) return plan_status(status);
+    status=cb_plan_prepare(core,plan);
+    if (status!=CB_PLAN_OK) { cb_plan_destroy(plan); return plan_status(status); }
     size_t size=0; const char *changes=cb_plan_changes(plan,&size);
     if (changes) {
         out->changes_json=malloc(size+1);

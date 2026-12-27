@@ -81,21 +81,11 @@ static int add_change(builder *b,int card,int deletion,const char *board,const c
 }
 static cb_plan_status finish(const cb_store_core *store,builder *b,const char *id,cb_plan **out)
 {
-    cb_plan_status status=CB_PLAN_NO_MEMORY; cb_plan *plan=calloc(1,sizeof(*plan));
-    if (!plan) goto done;
-    plan->payload=yyjson_mut_write(b->doc,0,&plan->size);
-    if (!plan->payload) goto fail;
-    if (plan->size>CB_JOURNAL_MAX_PAYLOAD) { status=CB_PLAN_TOO_LARGE; goto fail; }
-    plan->candidate=cb_state_clone(store->state); if (!plan->candidate) goto fail;
-    cb_state_status s=cb_state_apply_json(plan->candidate,plan->payload,plan->size);
-    if (s==CB_STATE_VALID) s=cb_state_validate_all(plan->candidate);
-    if (s!=CB_STATE_VALID) { status=s==CB_STATE_NO_MEMORY?CB_PLAN_NO_MEMORY:CB_PLAN_INVALID; goto fail; }
+    cb_plan *plan=calloc(1,sizeof(*plan));
+    if (!plan) { yyjson_mut_doc_free(b->doc); b->doc=NULL; return CB_PLAN_NO_MEMORY; }
+    plan->changes=b->doc; b->doc=NULL;
     memcpy(plan->primary,id,33); plan->origin=store; plan->base_sequence=store->writer.sequence;
-    *out=plan; status=CB_PLAN_OK; goto done;
-fail:
-    cb_plan_destroy(plan);
-done:
-    yyjson_mut_doc_free(b->doc); b->doc=NULL; return status;
+    *out=plan; return CB_PLAN_OK;
 }
 static cb_plan_status make_noop(const cb_store_core *store,const char *id,cb_plan **out)
 {
@@ -186,7 +176,7 @@ cb_plan_status cb_plan_board_delete(const cb_store_core *store,const char *id,cb
     return finish(store,&b,id,out);
 }
 void cb_plan_destroy(cb_plan *plan)
-{ if (plan) { cb_state_destroy(plan->candidate); free(plan->payload); free(plan); } }
+{ if (plan) { yyjson_mut_doc_free(plan->changes); cb_state_destroy(plan->candidate); free(plan->payload); free(plan); } }
 
 static cb_plan_status board_target(const cb_store_core *store,const char *id,cb_expected_revision expected,
                                     cb_plan **out,uint64_t *actual,yyjson_val **board)
@@ -796,16 +786,15 @@ cb_plan_status cb_plan_board_create_with_config(const cb_store_core *store,cb_ra
     cb_plan_status parsed; yyjson_doc *settings=read_config(config,&parsed); if (!settings) return parsed;
     cb_plan *initial=NULL; cb_plan_status status=cb_plan_board_create(store,random,ctx,prefix,name,description,&initial);
     if (status!=CB_PLAN_OK) { yyjson_doc_free(settings); return status; }
-    yyjson_doc *source=yyjson_read(initial->payload,initial->size,0);
-    builder b={0}; b.doc=yyjson_mut_doc_new(NULL);
-    yyjson_mut_val *root=source && b.doc?yyjson_val_mut_copy(b.doc,yyjson_doc_get_root(source)):NULL;
+    builder b={0}; b.doc=initial->changes; initial->changes=NULL;
+    yyjson_mut_val *root=b.doc?yyjson_mut_doc_get_root(b.doc):NULL;
     b.changes=root?yyjson_mut_obj_get(root,"changes"):NULL;
     yyjson_mut_val *change=b.changes?yyjson_mut_arr_get(b.changes,0):NULL;
     yyjson_mut_val *image=change?yyjson_mut_obj_get(change,"image"):NULL;
     yyjson_mut_val *key=b.doc?yyjson_mut_strcpy(b.doc,"config"):NULL;
     yyjson_mut_val *value=b.doc?yyjson_val_mut_copy(b.doc,yyjson_doc_get_root(settings)):NULL;
     char id[33]; memcpy(id,initial->primary,33); cb_plan_destroy(initial);
-    yyjson_doc_free(source); yyjson_doc_free(settings);
+    yyjson_doc_free(settings);
     if (!root || !image || !key || !value || !yyjson_mut_obj_put(image,key,value)) {
         yyjson_mut_doc_free(b.doc); return CB_PLAN_NO_MEMORY;
     }

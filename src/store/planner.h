@@ -18,9 +18,9 @@ typedef struct cb_plan_result {
     int no_op;
     char primary_id[33];
 } cb_plan_result;
-/* Planning is pure with respect to the supplied state. All result/state memory
- * is prepared before the journal write. A plan must be executed or destroyed
- * before its originating store is closed. */
+/* Planning does not mutate the supplied state. Store preparation allocates
+ * replacement state and encodes the journal before any journal write.
+ * A plan must be executed or destroyed before its store is closed. */
 cb_plan_status cb_plan_board_create(const cb_store_core *,cb_random_fn,void *,cb_slice prefix,
                                      cb_slice name,cb_slice description,cb_plan **out);
 cb_plan_status cb_plan_board_create_with_config(const cb_store_core *,cb_random_fn,void *,cb_slice,cb_slice,cb_slice,
