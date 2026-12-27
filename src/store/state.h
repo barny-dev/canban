@@ -9,6 +9,8 @@ typedef struct cb_state cb_state;
 /* State is private to the transaction planner/recovery. Individual changes
  * can fail after earlier changes; discard the candidate on any error. */
 cb_state *cb_state_create(void);
+/* Clones the index and shares immutable entity images until they are replaced. */
+cb_state *cb_state_clone(const cb_state *state);
 void cb_state_destroy(cb_state *state);
 cb_state_status cb_state_insert_snapshot(cb_state *state, int is_card, const char *board_id,
                                           const char *card_id, yyjson_val *image);

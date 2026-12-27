@@ -13,7 +13,10 @@ int main(void)
     assert(cb_state_validate_all(s)==CB_STATE_VALID);
     assert(cb_state_apply_json(s,put,strlen(put))==CB_STATE_VALID && cb_state_board_count(s)==1);
     assert(cb_state_insert_snapshot(s,0,"0123456789abcdef0123456789abcdef",NULL,cb_state_board_at(s,0))==CB_STATE_INVALID);
+    cb_state *copy=cb_state_clone(s); assert(copy && cb_state_board_count(copy)==1);
     assert(cb_state_apply_json(s,del,strlen(del))==CB_STATE_VALID && cb_state_board_count(s)==0);
+    assert(cb_state_board_count(copy)==1 && cb_state_validate_all(copy)==CB_STATE_VALID);
+    cb_state_destroy(copy);
     assert(cb_state_apply_json(s,del,strlen(del))==CB_STATE_VALID);
     cb_state_destroy(s); return 0;
 }
