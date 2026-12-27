@@ -12,6 +12,12 @@ static cb_fs_status random_id(void *ctx,unsigned char *out,size_t size)
     unsigned *seed=ctx;
     ++*seed; memset(out,(int)(*seed & 255),size); return CB_FS_OK;
 }
+static cb_fs_status failing_random(void *ctx,unsigned char *out,size_t size)
+{
+    unsigned *seed=ctx;
+    if (*seed==2) return CB_FS_IO;
+    return random_id(ctx,out,size);
+}
 #define SLICE(s) (cb_slice){s,sizeof(s)-1}
 int main(void)
 {
@@ -34,5 +40,8 @@ int main(void)
     assert(cb_plan_board_create(&core,random_id,&a,SLICE("1"),SLICE("Board"),SLICE(""),&invalid)==CB_PLAN_INVALID && !invalid);
     assert(a==4); /* Validation failures never request platform inputs. */
     assert(cb_state_board_count(core.state)==0);
+    unsigned fail_after_two=0;
+    assert(cb_plan_board_create(&core,failing_random,&fail_after_two,SLICE("CB"),SLICE("Board"),SLICE(""),&invalid)==CB_PLAN_IO && !invalid);
+    assert(fail_after_two==2 && cb_state_board_count(core.state)==0);
     cb_state_destroy(core.state); return 0;
 }

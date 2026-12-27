@@ -1,5 +1,10 @@
 # Platform and integration follow-ups
 
+- Planning is replayed when another generated ID or timestamp is needed.
+  This preserves deterministic planning and avoids requesting unused inputs,
+  but commands creating many IDs may repeat work; measure and optimize if it
+  becomes significant.
+
 - The filesystem adapter currently supports POSIX only. A Windows adapter
   using native UTF-16 paths, exclusive locking, same-volume replacement, and
   explicit file and directory durability remains to be implemented. Passing

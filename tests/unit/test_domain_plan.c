@@ -30,7 +30,15 @@ int main(void)
     size_t an=0,bn=0; char *ap=yyjson_mut_val_write(first->changes[0].image,0,&an);
     char *bp=yyjson_mut_val_write(second->changes[0].image,0,&bn);
     assert(ap && bp && an==bn && !memcmp(ap,bp,an)); free(ap); free(bp);
-    cb_domain_plan_destroy(first); cb_domain_plan_destroy(second);
+    cb_domain_plan_destroy(first); cb_domain_plan_destroy(second); first=NULL;
+    unsigned char collisions[80];
+    memset(collisions,1,16); memset(collisions+16,1,16);
+    for (size_t i=2;i<5;++i) memset(collisions+i*16,(int)i,16);
+    in.random_bytes=collisions; in.id_count=4;
+    assert(cb_domain_plan_command(&v,&command,&in,&need,&first,&actual)==CB_PLAN_INPUT_REQUIRED && need==CB_DOMAIN_ID && !first);
+    in.id_count=5;
+    assert(cb_domain_plan_command(&v,&command,&in,&need,&first,&actual)==CB_PLAN_OK && need==CB_DOMAIN_NOTHING);
+    cb_domain_plan_destroy(first); first=NULL;
     command.as.board_create.prefix=SLICE("1"); first=NULL;
     assert(cb_domain_plan_command(&v,&command,&in,&need,&first,&actual)==CB_PLAN_INVALID && !first && need==CB_DOMAIN_NOTHING);
 
