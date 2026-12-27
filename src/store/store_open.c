@@ -80,7 +80,7 @@ static int supports(cb_fs *fs)
 {
     return fs && fs->lock && fs->unlock && fs->list && fs->open && fs->read && fs->write &&
         fs->seek && fs->truncate && fs->flush && fs->close && fs->mkdir && fs->replace &&
-        fs->unlink && fs->sync_dir;
+        fs->unlink && fs->rmdir && fs->sync_dir;
 }
 cb_store_open_status cb_store_open_core(cb_fs *fs,cb_store_core **out)
 {

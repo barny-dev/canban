@@ -749,3 +749,9 @@ cb_plan_status cb_plan_column_delete(const cb_store_core *store,const char *boar
     if (!ok || !add_change(&b,0,0,board_id,NULL,image)) { yyjson_mut_doc_free(b.doc); return CB_PLAN_NO_MEMORY; }
     return finish(store,&b,column_id,out);
 }
+
+const char *cb_plan_changes(const cb_plan *p,size_t *length)
+{ if (length) *length=p?p->size:0; return p?p->payload:NULL; }
+const char *cb_plan_primary_id(const cb_plan *p) { return p?p->primary:NULL; }
+const cb_state *cb_plan_result_state(const cb_plan *p,const cb_store_core *store)
+{ return p && p->candidate?p->candidate:store?store->state:NULL; }

@@ -1,0 +1,51 @@
+#include "canban/store.h"
+#include "sim_fs.h"
+#include <yyjson.h>
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#include <assert.h>
+#include <string.h>
+static cb_fs_status random_id(void *ctx,unsigned char *out,size_t n)
+{ unsigned *x=ctx; ++*x; memset(out,(int)(*x & 255),n); return CB_FS_OK; }
+static cb_fs_status clock_now(void *ctx,char out[21])
+{ (void)ctx; memcpy(out,"2026-12-27T00:00:00Z",21); return CB_FS_OK; }
+static cb_fs_status monotonic(void *ctx,uint64_t *out)
+{ (void)ctx; *out=1; return CB_FS_OK; }
+#define SLICE(s) (cb_slice){s,sizeof(s)-1}
+int main(void)
+{
+    cb_sim_fs *sim=cb_sim_fs_create(); assert(sim); cb_fs *fs=cb_sim_fs_interface(sim);
+    unsigned seed=0; cb_store_options opts={random_id,&seed,clock_now,NULL,monotonic,NULL}; cb_store *store=NULL;
+    assert(cb_store_create(fs,&opts,&store)==CB_OK);
+    cb_command command={0}; cb_commit_result result;
+    command.kind=CB_BOARD_CREATE; command.as.board_create.prefix=SLICE("CB"); command.as.board_create.name=SLICE("Board"); command.as.board_create.description=SLICE("");
+    assert(cb_store_execute(store,&command,&result)==CB_OK && result.sequence==1 && result.primary_json && result.changes_json);
+    char board[33]; memcpy(board,result.primary_id,33);
+    yyjson_doc *doc=yyjson_read(result.primary_json,result.primary_length,0); assert(doc);
+    yyjson_val *cols=yyjson_obj_get(yyjson_doc_get_root(doc),"columns"); char column[33];
+    memcpy(column,yyjson_get_str(yyjson_obj_get(yyjson_arr_get(cols,0),"id")),33);
+    yyjson_doc_free(doc); cb_commit_result_free(&result);
+    memset(&command,0,sizeof(command)); command.kind=CB_CARD_CREATE; command.board_id=board;
+    command.as.card_create.column_id=column; command.as.card_create.title=SLICE("Alpha task"); command.as.card_create.description=SLICE("description");
+    assert(cb_store_execute(store,&command,&result)==CB_OK && result.sequence==2);
+    char card[33]; memcpy(card,result.primary_id,33); cb_commit_result_free(&result);
+    cb_query q={0}; cb_query_result qr; q.kind=CB_LIST_CARDS; q.board_id=board; cb_slice search=SLICE("Alpha"); q.search=&search;
+    assert(cb_store_query(store,&q,&qr)==CB_OK && qr.sequence==2);
+    doc=yyjson_read(qr.json,qr.length,0); assert(doc && yyjson_arr_size(yyjson_doc_get_root(doc))==1); yyjson_doc_free(doc); cb_query_result_free(&qr);
+    assert(cb_store_checkpoint(store)==CB_OK);
+    assert(cb_store_close(store)==CB_OK); store=NULL;
+    assert(cb_store_open(fs,&opts,&store)==CB_OK);
+    memset(&q,0,sizeof(q)); q.kind=CB_GET_CARD; q.id=card;
+    assert(cb_store_query(store,&q,&qr)==CB_OK && qr.sequence==2); cb_query_result_free(&qr);
+    memset(&command,0,sizeof(command)); command.kind=CB_CARD_DELETE; command.entity_id=card; command.expected=(cb_expected_revision){1,1};
+    assert(cb_store_execute(store,&command,&result)==CB_OK); cb_commit_result_free(&result);
+    memset(&command,0,sizeof(command)); command.kind=CB_BOARD_DELETE; command.board_id=board; command.expected=(cb_expected_revision){1,2};
+    assert(cb_store_execute(store,&command,&result)==CB_OK); cb_commit_result_free(&result);
+    assert(cb_store_close(store)==CB_OK); store=NULL;
+    assert(cb_store_open(fs,&opts,&store)==CB_OK);
+    memset(&q,0,sizeof(q)); q.kind=CB_LIST_BOARDS; assert(cb_store_query(store,&q,&qr)==CB_OK);
+    doc=yyjson_read(qr.json,qr.length,0); assert(doc && yyjson_arr_size(yyjson_doc_get_root(doc))==0);
+    yyjson_doc_free(doc); cb_query_result_free(&qr); assert(cb_store_close(store)==CB_OK);
+    cb_sim_fs_destroy(sim); return 0;
+}

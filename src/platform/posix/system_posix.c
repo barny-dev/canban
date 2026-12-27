@@ -34,3 +34,10 @@ cb_fs_status cb_posix_clock(void *ctx, char out[21])
     if (!gmtime_r(&now,&tm) || tm.tm_year < -1899 || tm.tm_year > 8099) return CB_FS_IO;
     return strftime(out,21,"%Y-%m-%dT%H:%M:%SZ",&tm)==20 ? CB_FS_OK : CB_FS_IO;
 }
+
+cb_fs_status cb_posix_monotonic(void *ctx,uint64_t *seconds)
+{
+    (void)ctx; if (seconds) *seconds=0; if (!seconds) return CB_FS_INVALID;
+    struct timespec value; if (clock_gettime(CLOCK_MONOTONIC,&value) || value.tv_sec<0) return CB_FS_IO;
+    *seconds=(uint64_t)value.tv_sec; return CB_FS_OK;
+}
