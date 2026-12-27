@@ -92,7 +92,7 @@ cb_reader_status cb_recover_journal(cb_fs *fs,uint64_t checkpoint,cb_reader_visi
         out->active_segment=segment; out->active_size=read_result.valid_bytes;
         out->last_sequence=previous_last>checkpoint?previous_last:checkpoint;
     }
-    result=out->active_segment?CB_READER_OK:CB_READER_CORRUPT;
+    result=out->active_segment && previous_last>=checkpoint ? CB_READER_OK : CB_READER_CORRUPT;
 done:
     free(files.ids);
     if (result!=CB_READER_OK) memset(out,0,sizeof(*out));

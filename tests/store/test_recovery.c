@@ -53,6 +53,8 @@ int main(void)
     assert(fs->flush(fs->ctx,h)==CB_FS_OK && fs->close(fs->ctx,h)==CB_FS_OK);
     assert(fs->sync_dir(fs->ctx,"journal")==CB_FS_OK);
     count=0; assert(cb_recover_journal(fs,0,visit,&count,&result)==CB_READER_CORRUPT);
+    /* A checkpoint beyond the newest surviving record is observable. */
+    count=0; assert(cb_recover_journal(fs,3,visit,&count,&result)==CB_READER_CORRUPT);
     /* A whole absent suffix leaves no observable gap and is outside the model. */
     assert(fs->unlink(fs->ctx,"journal/000000000003.log")==CB_FS_OK);
     assert(fs->sync_dir(fs->ctx,"journal")==CB_FS_OK); count=0;
