@@ -1,6 +1,6 @@
 #include "entity.h"
 #include "validation.h"
-#include "canban/journal.h"
+#include "ordering.h"
 #include <string.h>
 
 typedef struct field { const char *name; yyjson_val *value; int required; } field;
@@ -26,7 +26,7 @@ static int str(yyjson_val *v,size_t maximum,int empty,int multiline)
 static int nullable_str(yyjson_val *v,size_t max,int empty,int multiline)
 { return yyjson_is_null(v) || str(v,max,empty,multiline); }
 static int positive(yyjson_val *v)
-{ return yyjson_is_uint(v) && yyjson_get_uint(v)>0 && yyjson_get_uint(v)<=CB_JOURNAL_MAX_SEQUENCE; }
+{ return yyjson_is_uint(v) && yyjson_get_uint(v)>0 && yyjson_get_uint(v)<=CB_POSITION_MAX; }
 static int same_string(yyjson_val *a,yyjson_val *b)
 { return yyjson_get_len(a)==yyjson_get_len(b) && !memcmp(yyjson_get_str(a),yyjson_get_str(b),yyjson_get_len(a)); }
 static int matches(yyjson_val *v,const char *id)

@@ -1,17 +1,13 @@
 #ifndef CANBAN_PLANNER_H
 #define CANBAN_PLANNER_H
 #include "canban/store.h"
+#include "../domain/plan_status.h"
 #include "bootstrap.h"
 #include "state.h"
 #include "store_open.h"
 #include <stddef.h>
 #include <stdint.h>
 
-typedef enum cb_plan_status {
-    CB_PLAN_OK, CB_PLAN_INVALID, CB_PLAN_NOT_FOUND, CB_PLAN_EXISTS,
-    CB_PLAN_CONFLICT, CB_PLAN_WIP_LIMIT, CB_PLAN_TOO_LARGE, CB_PLAN_EXHAUSTED, CB_PLAN_IO,
-    CB_PLAN_OUTCOME_UNKNOWN, CB_PLAN_NO_MEMORY
-} cb_plan_status;
 typedef struct cb_plan cb_plan;
 typedef struct cb_plan_result {
     uint64_t sequence,actual_revision;

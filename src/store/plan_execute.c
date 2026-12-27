@@ -10,8 +10,8 @@ static char *encode_changes(const cb_plan *plan,size_t *size)
     if (!doc) return NULL;
     yyjson_mut_val *root=yyjson_mut_obj(doc),*array=yyjson_mut_arr(doc);
     int ok=root && array && yyjson_mut_obj_add_val(doc,root,"changes",array);
-    for (size_t i=0;i<plan->change_count && ok;++i) {
-        const cb_planned_change *c=&plan->changes[i];
+    for (size_t i=0;i<plan->domain->change_count && ok;++i) {
+        const cb_planned_change *c=&plan->domain->changes[i];
         yyjson_mut_val *entry=yyjson_mut_obj(doc);
         yyjson_mut_val *image=c->is_delete?NULL:yyjson_mut_val_mut_copy(doc,c->image);
         ok=entry && yyjson_mut_obj_add_strcpy(doc,entry,"type",c->is_card?"card":"board") &&
@@ -28,10 +28,10 @@ static char *encode_changes(const cb_plan *plan,size_t *size)
 
 cb_plan_status cb_plan_prepare(const cb_store_core *store,cb_plan *plan)
 {
-    if (!store || !store->state || !plan) return CB_PLAN_INVALID;
+    if (!store || !store->state || !plan || !plan->domain) return CB_PLAN_INVALID;
     if (plan->origin!=store || plan->base_sequence!=store->writer.sequence) return CB_PLAN_CONFLICT;
-    if (plan->no_op || plan->candidate) return CB_PLAN_OK;
-    if (!plan->images || !plan->changes || !plan->change_count) return CB_PLAN_INVALID;
+    if (plan->domain->no_op || plan->candidate) return CB_PLAN_OK;
+    if (!plan->domain->images || !plan->domain->changes || !plan->domain->change_count) return CB_PLAN_INVALID;
     size_t size=0; char *payload=encode_changes(plan,&size);
     if (!payload) return CB_PLAN_NO_MEMORY;
     if (size>CB_JOURNAL_MAX_PAYLOAD) { free(payload); return CB_PLAN_TOO_LARGE; }
@@ -59,9 +59,9 @@ cb_plan_status cb_plan_execute(cb_store_core *store,cb_plan *plan,cb_plan_result
     if (!store || !plan || !out) return CB_PLAN_INVALID;
     cb_plan_status prepared_status=cb_plan_prepare(store,plan);
     if (prepared_status!=CB_PLAN_OK) return prepared_status;
-    publication pub={store,plan}; cb_prepared_commit prepared={plan->payload,plan->size,plan->no_op,publish,&pub};
+    publication pub={store,plan}; cb_prepared_commit prepared={plan->payload,plan->size,plan->domain->no_op,publish,&pub};
     uint64_t sequence=0; cb_writer_status status=cb_commit_prepared(&store->writer,&prepared,&sequence);
     if (status!=CB_WRITER_OK) return status==CB_WRITER_OUTCOME_UNKNOWN?CB_PLAN_OUTCOME_UNKNOWN:
         status==CB_WRITER_EXHAUSTED?CB_PLAN_EXHAUSTED:status==CB_WRITER_TOO_LARGE?CB_PLAN_TOO_LARGE:CB_PLAN_IO;
-    out->sequence=sequence; out->no_op=plan->no_op; memcpy(out->primary_id,plan->primary,33); return CB_PLAN_OK;
+    out->sequence=sequence; out->no_op=plan->domain->no_op; memcpy(out->primary_id,plan->domain->primary,33); return CB_PLAN_OK;
 }
