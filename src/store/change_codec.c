@@ -12,8 +12,8 @@ static int key_cmp(const void *a,const void *b)
 {
     const cb_change *x=a,*y=b;
     if (x->is_card!=y->is_card) return x->is_card-y->is_card;
-    return strcmp(x->is_card ? x->card_id : x->board_id,
-                  y->is_card ? y->card_id : y->board_id);
+    int board=strcmp(x->board_id,y->board_id);
+    return board || !x->is_card ? board : strcmp(x->card_id,y->card_id);
 }
 static int parse_change(yyjson_val *v,cb_change *out)
 {

@@ -42,6 +42,12 @@ static size_t find(const collection *c,const char *id,int is_card)
     for (size_t i=0;i<c->len;++i) if (!strcmp(is_card?c->items[i].card:c->items[i].board,id)) return i;
     return c->len;
 }
+static size_t find_physical(const collection *c,const char *board,const char *id,int card)
+{
+    for (size_t i=0;i<c->len;++i)
+        if (!strcmp(c->items[i].board,board) && (!card || !strcmp(c->items[i].card,id))) return i;
+    return c->len;
+}
 cb_state_status cb_state_put(cb_state *s,int card,const char *board,const char *id,yyjson_val *image)
 {
     if (!s || (card!=0 && card!=1) || !board || !cb_valid_id(board,strlen(board)) ||
@@ -55,7 +61,7 @@ cb_state_status cb_state_put(cb_state *s,int card,const char *board,const char *
     if (!value) { yyjson_doc_free(doc); return CB_STATE_NO_MEMORY; }
     value->doc=doc; value->refs=1;
     collection *c=card?&s->cards:&s->boards;
-    size_t index=find(c,card?id:board,card);
+    size_t index=find_physical(c,board,id,card);
     if (index==c->len && c->len==c->capacity) {
         if (c->capacity>SIZE_MAX/2/sizeof(entry)) { release(value); return CB_STATE_NO_MEMORY; }
         size_t cap=c->capacity?c->capacity*2:8;
@@ -63,7 +69,6 @@ cb_state_status cb_state_put(cb_state *s,int card,const char *board,const char *
         if (!grown) { release(value); return CB_STATE_NO_MEMORY; }
         c->items=grown; c->capacity=cap;
     }
-    if (index<c->len && card && strcmp(c->items[index].board,board)) { release(value); return CB_STATE_INVALID; }
     cb_state_index_free(s->index); s->index=NULL;
     if (index<c->len) release(c->items[index].value); else ++c->len;
     entry *e=&c->items[index]; memcpy(e->board,board,33);
@@ -74,16 +79,15 @@ cb_state_status cb_state_insert_snapshot(cb_state *s,int card,const char *board,
 {
     if (!s || (card!=0 && card!=1) || !board || (card && !id)) return CB_STATE_INVALID;
     collection *c=card?&s->cards:&s->boards;
-    if (find(c,card?id:board,card)!=c->len) return CB_STATE_INVALID;
+    if (find_physical(c,board,id,card)!=c->len) return CB_STATE_INVALID;
     return cb_state_put(s,card,board,id,image);
 }
 cb_state_status cb_state_delete(cb_state *s,int card,const char *board,const char *id)
 {
     if (!s || (card!=0 && card!=1) || !board || !cb_valid_id(board,strlen(board)) ||
         (card && (!id || !cb_valid_id(id,strlen(id))))) return CB_STATE_INVALID;
-    collection *c=card?&s->cards:&s->boards; size_t index=find(c,card?id:board,card);
+    collection *c=card?&s->cards:&s->boards; size_t index=find_physical(c,board,id,card);
     if (index==c->len) return CB_STATE_VALID;
-    if (card && strcmp(c->items[index].board,board)) return CB_STATE_INVALID;
     cb_state_index_free(s->index); s->index=NULL;
     release(c->items[index].value); c->items[index]=c->items[--c->len]; return CB_STATE_VALID;
 }
