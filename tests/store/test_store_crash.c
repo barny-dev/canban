@@ -121,6 +121,7 @@ static size_t test_run(size_t failure,int during_checkpoint)
     if (!during_checkpoint && status==CB_OK) cb_commit_result_free(&result);
     if (!failure) assert(status==CB_OK);
     crash_store(sim,store); store=NULL;
+    if (!failure) cb_sim_fs_short_reads(sim,17);
     assert(cb_store_open(fs,&opts,&store)==CB_OK);
     cb_query q={0}; cb_query_result qr; q.kind=CB_LIST_CARDS;
     assert(cb_store_query(store,&q,&qr)==CB_OK); doc=yyjson_read(qr.json,qr.length,0); assert(doc);
@@ -130,6 +131,21 @@ static size_t test_run(size_t failure,int during_checkpoint)
     memset(&q,0,sizeof(q)); q.kind=CB_GET_BOARD; q.id=board; assert(cb_store_query(store,&q,&qr)==CB_OK);
     doc=yyjson_read(qr.json,qr.length,0); assert(doc);
     assert(yyjson_get_uint(yyjson_obj_get(yyjson_doc_get_root(doc),"next_card_number"))==count+1);
+    yyjson_doc_free(doc); cb_query_result_free(&qr);
+    /* A recovered store must be writable and its next card number must not
+     * collide with a mutation recovered from an ambiguous outcome. */
+    memset(&command,0,sizeof(command)); command.kind=CB_CARD_CREATE; command.board_id=board;
+    command.as.card_create.column_id=column; command.as.card_create.title=SLICE("After restart");
+    command.as.card_create.description=SLICE("");
+    assert(cb_store_execute(store,&command,&result)==CB_OK);
+    doc=yyjson_read(result.primary_json,result.primary_length,0); assert(doc);
+    assert(yyjson_get_uint(yyjson_obj_get(yyjson_doc_get_root(doc),"number"))==count+1);
+    yyjson_doc_free(doc); cb_commit_result_free(&result);
+    crash_store(sim,store); store=NULL;
+    assert(cb_store_open(fs,&opts,&store)==CB_OK);
+    memset(&q,0,sizeof(q)); q.kind=CB_LIST_CARDS;
+    assert(cb_store_query(store,&q,&qr)==CB_OK); doc=yyjson_read(qr.json,qr.length,0); assert(doc);
+    assert(yyjson_arr_size(yyjson_doc_get_root(doc))==count+1);
     yyjson_doc_free(doc); cb_query_result_free(&qr);
     assert(cb_store_close(store)==CB_OK); cb_sim_fs_destroy(sim); return calls;
 }

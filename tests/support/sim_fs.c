@@ -18,7 +18,7 @@ struct cb_sim_fs {
     node nodes[MAX_ENTRIES];
     entry live[MAX_ENTRIES], durable[MAX_ENTRIES];
     handle handles[MAX_HANDLES];
-    size_t calls, failure, max_write;
+    size_t calls, failure, max_write, max_read;
     unsigned generation;
     int fail_flush_after_effect;
 };
@@ -97,6 +97,7 @@ static cb_fs_status sim_read(void *v,cb_fs_handle h,void *buf,size_t size,size_t
     if (fail(s)) return CB_FS_IO;
     node *n=&s->nodes[p->inode]; size_t available=p->offset<n->size?n->size-p->offset:0;
     if (size>available) size=available;
+    if (s->max_read && size>s->max_read) size=s->max_read;
     if (size) memcpy(buf,n->data+p->offset,size);
     p->offset+=size; *out=size; return CB_FS_OK;
 }
@@ -245,6 +246,7 @@ void cb_sim_fs_crash(cb_sim_fs *s)
 }
 void cb_sim_fs_fail_after(cb_sim_fs *s,size_t n) { if (s) { s->calls=0; s->failure=n; } }
 void cb_sim_fs_short_writes(cb_sim_fs *s,size_t n) { if (s) s->max_write=n; }
+void cb_sim_fs_short_reads(cb_sim_fs *s,size_t n) { if (s) s->max_read=n; }
 void cb_sim_fs_fail_next_flush_after_effect(cb_sim_fs *s) { if (s) s->fail_flush_after_effect=1; }
 size_t cb_sim_fs_calls(const cb_sim_fs *s) { return s ? s->calls : 0; }
 int cb_sim_fs_fault_pending(const cb_sim_fs *s) { return s && s->failure != 0; }

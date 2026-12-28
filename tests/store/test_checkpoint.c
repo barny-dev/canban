@@ -32,6 +32,7 @@ static size_t run(size_t failure)
     cb_sim_fs_short_writes(sim,3); cb_sim_fs_fail_after(sim,failure);
     cb_checkpoint_status status=cb_checkpoint_run(fs,&m,steps,2,segments,1,2);
     size_t calls=cb_sim_fs_calls(sim);
+    if (failure) assert(!cb_sim_fs_fault_pending(sim));
     if (!failure) assert(status==CB_CHECKPOINT_OK);
     cb_sim_fs_crash(sim);
     assert(fs->open(fs->ctx,"database.json",CB_FS_READ,&h)==CB_FS_OK);
@@ -57,3 +58,4 @@ int main(void)
     for (size_t i=1;i<=calls;++i) (void)run(i);
     return 0;
 }
+
