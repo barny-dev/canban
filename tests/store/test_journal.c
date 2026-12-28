@@ -45,6 +45,10 @@ int main(void)
     assert(record.payload == NULL);
     assert(cb_journal_record_encode(frame, sizeof(frame), 1, payload, CB_JOURNAL_MAX_PAYLOAD + 1u, &written) == CB_JOURNAL_TOO_LARGE);
     assert(written == 0);
+    /* A maximum-sized payload is within the format limit, even though this
+     * deliberately tiny destination cannot hold the resulting record. */
+    assert(cb_journal_record_encode(frame, sizeof(frame), 1, payload, CB_JOURNAL_MAX_PAYLOAD, &written) == CB_JOURNAL_TRUNCATED);
+    assert(written == 0);
     puts("journal framing tests passed");
     return 0;
 }

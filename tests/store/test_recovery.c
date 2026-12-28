@@ -13,8 +13,33 @@ static cb_fs_status random_id(void *ctx,unsigned char *out,size_t n)
 { (void)ctx; memset(out,1,n); return CB_FS_OK; }
 static cb_reader_status visit(void *ctx,uint64_t seq,const void *payload,size_t n)
 { unsigned *count=ctx; ++*count; assert(seq==*count && n==strlen(valid_payload) && !memcmp(payload,valid_payload,n)); return CB_READER_OK; }
+static cb_reader_status visit_second(void *ctx,uint64_t seq,const void *payload,size_t n)
+{ unsigned *count=ctx; ++*count; assert(seq==2 && n==strlen(valid_payload) && !memcmp(payload,valid_payload,n)); return CB_READER_OK; }
+static void sequence_case(uint64_t second,int valid)
+{
+    cb_sim_fs *sim=cb_sim_fs_create(); assert(sim); cb_fs *fs=cb_sim_fs_interface(sim);
+    cb_fs_handle lock,h; size_t n,written; unsigned char frame[2048],before[4096],after[4096];
+    assert(cb_bootstrap_create(fs,random_id,NULL,&lock)==CB_FS_OK);
+    assert(fs->open(fs->ctx,"journal/000000000001.log",CB_FS_READ_WRITE,&h)==CB_FS_OK);
+    assert(fs->seek(fs->ctx,h,CB_JOURNAL_HEADER_SIZE)==CB_FS_OK);
+    assert(cb_journal_record_encode(frame,sizeof(frame),1,valid_payload,strlen(valid_payload),&written)==CB_JOURNAL_OK);
+    assert(fs->write(fs->ctx,h,frame,written,&n)==CB_FS_OK && n==written);
+    assert(cb_journal_record_encode(frame,sizeof(frame),second,valid_payload,strlen(valid_payload),&written)==CB_JOURNAL_OK);
+    assert(fs->write(fs->ctx,h,frame,written,&n)==CB_FS_OK && n==written);
+    assert(fs->flush(fs->ctx,h)==CB_FS_OK && fs->seek(fs->ctx,h,0)==CB_FS_OK);
+    size_t original; assert(fs->read(fs->ctx,h,before,sizeof(before),&original)==CB_FS_OK);
+    assert(fs->close(fs->ctx,h)==CB_FS_OK);
+    cb_recovery_result result; unsigned count=0;
+    cb_reader_status status=cb_recover_journal(fs,1,visit_second,&count,&result);
+    if (valid) assert(status==CB_READER_OK && count==1 && result.last_sequence==2);
+    else assert(status==CB_READER_CORRUPT);
+    assert(fs->open(fs->ctx,"journal/000000000001.log",CB_FS_READ,&h)==CB_FS_OK);
+    assert(fs->read(fs->ctx,h,after,sizeof(after),&n)==CB_FS_OK && n==original && !memcmp(before,after,n));
+    assert(fs->close(fs->ctx,h)==CB_FS_OK); cb_sim_fs_destroy(sim);
+}
 int main(void)
 {
+    sequence_case(2,1); sequence_case(1,0); sequence_case(3,0);
     cb_sim_fs *sim=cb_sim_fs_create(); assert(sim); cb_fs *fs=cb_sim_fs_interface(sim);
     cb_fs_handle lock,h; size_t n; uint64_t sequence;
     assert(cb_bootstrap_create(fs,random_id,NULL,&lock)==CB_FS_OK);
@@ -132,3 +157,4 @@ int main(void)
     assert(fs->close(fs->ctx,h)==CB_FS_OK);
     cb_sim_fs_destroy(sim); return 0;
 }
+

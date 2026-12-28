@@ -42,9 +42,13 @@ int main(void)
     char linkpath[256]; assert(strlen(root)+6 < sizeof(linkpath));
     strcpy(linkpath,root); strcat(linkpath,"/link"); assert(symlink("/tmp",linkpath) == 0);
     assert(fs.open(fs.ctx,"link/escape",CB_FS_READ,&h) == CB_FS_INVALID);
+    assert(fs.open(fs.ctx,"link",CB_FS_READ,&h) == CB_FS_INVALID);
+    assert(fs.lock(fs.ctx,"link",&h) == CB_FS_INVALID);
+    count=0; assert(fs.list(fs.ctx,"link",count_files,&count) == CB_FS_INVALID);
     assert(fs.unlink(fs.ctx,"journal/b") == CB_FS_OK);
     assert(fs.rmdir(fs.ctx,"journal") == CB_FS_OK);
     assert(fs.unlink(fs.ctx,"database.lock") == CB_FS_OK);
     cb_posix_fs_destroy(&fs); assert(unlink(linkpath) == 0); assert(rmdir(root) == 0);
     return 0;
 }
+
