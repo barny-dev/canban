@@ -26,19 +26,38 @@ static cb_load_status read_image(loader *l,const char *path,int card,const char 
 {
     cb_fs_handle h; cb_fs_status fs_status=l->fs->open(l->fs->ctx,path,CB_FS_READ,&h);
     if (fs_status!=CB_FS_OK) return fs_status==CB_FS_NOT_FOUND?CB_LOAD_CORRUPT:CB_LOAD_IO;
-    char chunk[4096],*bytes=NULL; size_t len=0,cap=0; cb_load_status result=CB_LOAD_OK;
+    char chunk[4096],*bytes=NULL; size_t len=0,cap=0,significant=0;
+    const size_t limit=(size_t)CB_JOURNAL_MAX_PAYLOAD*2u+1u;
+    const uint64_t raw_limit=((uint64_t)CB_JOURNAL_MAX_PAYLOAD+1u)*1024u;
+    uint64_t raw=0; int in_string=0,escaped=0,pending=0; cb_load_status result=CB_LOAD_OK;
     for (;;) {
         size_t n=0; fs_status=l->fs->read(l->fs->ctx,h,chunk,sizeof(chunk),&n);
         if (fs_status!=CB_FS_OK || n>sizeof(chunk)) { result=CB_LOAD_IO; break; }
         if (!n) break;
-        if (n>CB_JOURNAL_MAX_PAYLOAD-len) { result=CB_LOAD_CORRUPT; break; }
-        if (len+n>cap) {
-            size_t needed=len+n, next=cap?cap:4096;
-            while (next<needed) { if (next>CB_JOURNAL_MAX_PAYLOAD/2) { next=CB_JOURNAL_MAX_PAYLOAD; break; } next*=2; }
-            char *p=realloc(bytes,next); if (!p) { result=CB_LOAD_NO_MEMORY; break; }
-            bytes=p; cap=next;
+        if ((uint64_t)n>raw_limit-raw) { result=CB_LOAD_CORRUPT; break; }
+        raw+=(uint64_t)n;
+        for (size_t i=0;i<n;++i) {
+            unsigned char c=(unsigned char)chunk[i];
+            if (!in_string && (c==' ' || c=='\t' || c=='\r' || c=='\n')) { pending=1; continue; }
+            if (significant==CB_JOURNAL_MAX_PAYLOAD) { result=CB_LOAD_CORRUPT; break; }
+            ++significant;
+            size_t needed=len+1u+(size_t)pending;
+            if (needed>limit) { result=CB_LOAD_CORRUPT; break; }
+            if (needed>cap) {
+                size_t next=cap?cap:4096;
+                while (next<needed) { if (next>limit/2) { next=limit; break; } next*=2; }
+                char *p=realloc(bytes,next); if (!p) { result=CB_LOAD_NO_MEMORY; break; }
+                bytes=p; cap=next;
+            }
+            if (pending) { bytes[len++]=' '; pending=0; }
+            bytes[len++]=(char)c;
+            if (in_string) {
+                if (escaped) escaped=0;
+                else if (c=='\\') escaped=1;
+                else if (c=='"') in_string=0;
+            } else if (c=='"') in_string=1;
         }
-        memcpy(bytes+len,chunk,n); len+=n;
+        if (result!=CB_LOAD_OK) break;
     }
     if (l->fs->close(l->fs->ctx,h)!=CB_FS_OK && result==CB_LOAD_OK) result=CB_LOAD_IO;
     if (result==CB_LOAD_OK) {

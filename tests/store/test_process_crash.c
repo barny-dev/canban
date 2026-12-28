@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #define SLICE(s) (cb_slice){s,sizeof(s)-1}
 int main(void)
@@ -40,6 +41,32 @@ int main(void)
     assert(cb_store_query(store,&q,&result)==CB_OK && result.sequence==1);
     yyjson_doc *doc=yyjson_read(result.json,result.length,0); assert(doc && yyjson_arr_size(yyjson_doc_get_root(doc))==1);
     char board[33]; memcpy(board,yyjson_get_str(yyjson_obj_get(yyjson_arr_get(yyjson_doc_get_root(doc),0),"id")),33);
+    yyjson_doc_free(doc); cb_query_result_free(&result);
+    /* A small compact config expands past 64 MiB in the pretty snapshot. */
+    const size_t depth=110, elements=360000, config_size=depth*2+elements*2-1;
+    char *config=malloc(config_size+1); assert(config); size_t at=0;
+    for (size_t i=0;i<depth;++i) config[at++]='[';
+    for (size_t i=0;i<elements;++i) { if (i) config[at++]=','; config[at++]='0'; }
+    for (size_t i=0;i<depth;++i) config[at++]=']';
+    assert(at==config_size); config[at]='\0'; cb_slice config_slice={config,config_size};
+    cb_command update={0}; cb_commit_result commit;
+    update.kind=CB_BOARD_UPDATE; update.board_id=board;
+    update.as.board_update.config_json.present=1; update.as.board_update.config_json.value=&config_slice;
+    assert(cb_store_execute(store,&update,&commit)==CB_OK && commit.sequence==2);
+    cb_commit_result_free(&commit); free(config);
+    assert(cb_store_checkpoint(store)==CB_OK);
+    char snapshot[160]; (void)snprintf(snapshot,sizeof(snapshot),"%s/boards/%s/board.json",root,board);
+    struct stat st; assert(stat(snapshot,&st)==0 && (uint64_t)st.st_size>64u*1024u*1024u);
+    assert(cb_store_close(store)==CB_OK); store=NULL;
+    assert(cb_store_open(&fs,&opts,&store)==CB_OK);
+    q.kind=CB_GET_BOARD; q.id=board;
+    assert(cb_store_query(store,&q,&result)==CB_OK && result.sequence==2);
+    doc=yyjson_read(result.json,result.length,0); assert(doc);
+    yyjson_val *image=yyjson_doc_get_root(doc),*node=yyjson_obj_get(image,"config");
+    assert(yyjson_get_uint(yyjson_obj_get(image,"revision"))==2);
+    for (size_t i=1;i<depth;++i) { assert(yyjson_is_arr(node) && yyjson_arr_size(node)==1); node=yyjson_arr_get(node,0); }
+    assert(yyjson_is_arr(node) && yyjson_arr_size(node)==elements);
+    for (size_t i=0;i<elements;++i) assert(yyjson_is_int(yyjson_arr_get(node,i)) && yyjson_get_int(yyjson_arr_get(node,i))==0);
     yyjson_doc_free(doc); cb_query_result_free(&result); assert(cb_store_close(store)==CB_OK);
     char dir[64],path[100]; (void)snprintf(dir,sizeof(dir),"boards/%s",board);
     (void)snprintf(path,sizeof(path),"%s/board.json",dir); assert(fs.unlink(fs.ctx,path)==CB_FS_OK);
