@@ -14,6 +14,41 @@ static cb_fs_status clock_now(void *ctx,char out[21])
 static cb_fs_status monotonic(void *ctx,uint64_t *out)
 { (void)ctx; *out=1; return CB_FS_OK; }
 #define SLICE(s) (cb_slice){s,sizeof(s)-1}
+static void optional_fields(void)
+{
+    cb_sim_fs *sim=cb_sim_fs_create(); assert(sim); cb_fs *fs=cb_sim_fs_interface(sim);
+    unsigned seed=0; cb_store_options opts={random_id,&seed,clock_now,NULL,monotonic,NULL}; cb_store *store=NULL;
+    assert(cb_store_create(fs,&opts,&store)==CB_OK);
+    cb_command cmd={0}; cb_commit_result result; cmd.kind=CB_BOARD_CREATE;
+    cmd.as.board_create.prefix=SLICE("AA"); cmd.as.board_create.name=SLICE("Board"); cmd.as.board_create.description=SLICE("");
+    assert(cb_store_execute(store,&cmd,&result)==CB_OK); char board[33],column[33]; memcpy(board,result.primary_id,33);
+    yyjson_doc *doc=yyjson_read(result.primary_json,result.primary_length,0); assert(doc);
+    yyjson_val *cols=yyjson_obj_get(yyjson_doc_get_root(doc),"columns");
+    memcpy(column,yyjson_get_str(yyjson_obj_get(yyjson_arr_get(cols,0),"id")),33);
+    yyjson_doc_free(doc); cb_commit_result_free(&result);
+    cb_slice alice=SLICE("Alice"); memset(&cmd,0,sizeof(cmd)); cmd.kind=CB_CARD_CREATE; cmd.board_id=board;
+    cmd.as.card_create.column_id=column; cmd.as.card_create.title=SLICE("Card");
+    cmd.as.card_create.description=SLICE(""); cmd.as.card_create.assignee=&alice;
+    assert(cb_store_execute(store,&cmd,&result)==CB_OK); char card[33]; memcpy(card,result.primary_id,33); cb_commit_result_free(&result);
+    memset(&cmd,0,sizeof(cmd)); cmd.kind=CB_CARD_UPDATE; cmd.entity_id=card; cmd.expected=(cb_expected_revision){1,1};
+    cb_sim_fs_fail_after(sim,0);
+    assert(cb_store_execute(store,&cmd,&result)==CB_OK && result.no_op && result.sequence==2 && cb_sim_fs_calls(sim)==0);
+    cb_commit_result_free(&result);
+    cmd.as.card_update.assignee.present=1; cmd.as.card_update.assignee.value=NULL;
+    assert(cb_store_execute(store,&cmd,&result)==CB_OK && !result.no_op && result.sequence==3); cb_commit_result_free(&result);
+    cmd.expected.value=2; cb_sim_fs_fail_after(sim,0);
+    assert(cb_store_execute(store,&cmd,&result)==CB_OK && result.no_op && result.sequence==3 && cb_sim_fs_calls(sim)==0);
+    cb_commit_result_free(&result);
+    cb_slice invalid=SLICE("not-a-date"); cmd.as.card_update.due_date=(cb_optional_text_update){1,&invalid};
+    assert(cb_store_execute(store,&cmd,&result)==CB_INVALID_ARGUMENT && cb_sim_fs_calls(sim)==0);
+    assert(cb_store_close(store)==CB_OK); store=NULL; assert(cb_store_open(fs,&opts,&store)==CB_OK);
+    cb_query q={0}; cb_query_result qr; q.kind=CB_GET_CARD; q.id=card;
+    assert(cb_store_query(store,&q,&qr)==CB_OK && qr.sequence==3);
+    doc=yyjson_read(qr.json,qr.length,0); assert(doc);
+    assert(yyjson_is_null(yyjson_obj_get(yyjson_doc_get_root(doc),"assignee")));
+    yyjson_doc_free(doc); cb_query_result_free(&qr);
+    assert(cb_store_close(store)==CB_OK); cb_sim_fs_destroy(sim);
+}
 static void malformed_snapshot_and_entry(void)
 {
     cb_sim_fs *sim=cb_sim_fs_create(); assert(sim); cb_fs *fs=cb_sim_fs_interface(sim);
@@ -125,6 +160,6 @@ int main(void)
     memset(&q,0,sizeof(q)); q.kind=CB_LIST_BOARDS; assert(cb_store_query(store,&q,&qr)==CB_OK);
     doc=yyjson_read(qr.json,qr.length,0); assert(doc && yyjson_arr_size(yyjson_doc_get_root(doc))==0);
     yyjson_doc_free(doc); cb_query_result_free(&qr); assert(cb_store_close(store)==CB_OK);
-    cb_sim_fs_destroy(sim); label_updates(); malformed_snapshot_and_entry(); return 0;
+    cb_sim_fs_destroy(sim); label_updates(); malformed_snapshot_and_entry(); optional_fields(); return 0;
 }
 
