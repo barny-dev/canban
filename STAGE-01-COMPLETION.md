@@ -164,14 +164,12 @@ do not claim macOS validation when the job has not run.
 mandatory exact-head CI validation. Stage 01 as a whole remains incomplete
 and PR #2 is not ready to merge.
 
-## 3/5 — Coverage work in progress
+## 3/5 — Acceptance and fault-test coverage
 
 The existing store and multi-entity crash enumerations now assert that every
 configured before-effect fault actually fired. The journal framing test checks
 the full golden frame and header, including the CRC bytes. These additions do
-not complete task 3: the complete acceptance matrix and the remaining fault,
-checkpoint/reclamation, domain/API and recovery scenarios still require audit
-and coverage. The simulator models file and directory durability separately,
+were followed by the additional tests and coverage audit below. The simulator models file and directory durability separately,
 with the default power crash discarding unsynchronized effects; process-only
 restart and selected partial persistence receive separate tests. CI must be checked on the final
 head of the completed task.
@@ -194,7 +192,14 @@ The before-effect fault model can capture the durable image at the fault boundar
 and discard later cleanup effects on power crash. `test_recovery` also persists
 selected prefixes of an unsynchronized append. The simulator does not enumerate
 arbitrary partial persistence of unsynchronized bytes or names. A passing test
-therefore does not establish every filesystem-permitted crash image. Task 3 must
-not be marked complete until the remaining assigned coverage has been assessed
-and either implemented or explicitly justified.
+therefore does not establish every filesystem-permitted crash image. Full
+Cartesian combinations and a 64 MiB round trip would substantially increase
+test cost; the focused boundary tests and deterministic fault enumeration
+provide practical regression coverage without claiming exhaustive verification.
+
+**Disposition:** task 3 coverage changes are complete with the explicit test
+limits above. Automatic reclamation scheduling and its failure-state semantics
+remain assigned to task 4; final Stage 01 acceptance remains task 5. Verify CI
+against the final PR head before delivery. No production defects were corrected
+in task 3. Windows filesystem and durability support remain deferred as agreed.
 
