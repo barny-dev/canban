@@ -117,6 +117,7 @@ static size_t test_run(size_t failure,int during_checkpoint)
     cb_sim_fs_fail_after(sim,failure);
     cb_status status=during_checkpoint?cb_store_checkpoint(store):cb_store_execute(store,&command,&result);
     size_t calls=cb_sim_fs_calls(sim);
+    if (failure) assert(!cb_sim_fs_fault_pending(sim));
     if (!during_checkpoint && status==CB_OK) cb_commit_result_free(&result);
     if (!failure) assert(status==CB_OK);
     crash_store(sim,store); store=NULL;
@@ -140,3 +141,4 @@ int main(void)
     for (size_t i=1;i<=checkpoint_calls;++i) (void)test_run(i,1);
     return 0;
 }
+

@@ -247,3 +247,5 @@ void cb_sim_fs_fail_after(cb_sim_fs *s,size_t n) { if (s) { s->calls=0; s->failu
 void cb_sim_fs_short_writes(cb_sim_fs *s,size_t n) { if (s) s->max_write=n; }
 void cb_sim_fs_fail_next_flush_after_effect(cb_sim_fs *s) { if (s) s->fail_flush_after_effect=1; }
 size_t cb_sim_fs_calls(const cb_sim_fs *s) { return s ? s->calls : 0; }
+int cb_sim_fs_fault_pending(const cb_sim_fs *s) { return s && s->failure != 0; }
+

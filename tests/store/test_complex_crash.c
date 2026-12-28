@@ -63,6 +63,7 @@ static size_t test_run(size_t failure,int kind,const char *expected,char **captu
     char *before=capture(store);
     cb_sim_fs_short_writes(sim,64); cb_sim_fs_fail_after(sim,failure);
     cb_status status=cb_store_execute(store,&command,&result); size_t calls=cb_sim_fs_calls(sim);
+    if (failure) assert(!cb_sim_fs_fault_pending(sim));
     if (status==CB_OK) cb_commit_result_free(&result);
     if (!failure) { assert(status==CB_OK); *capture_expected=capture(store); }
     crash_store(sim,store); store=NULL; assert(cb_store_open(fs,&opts,&store)==CB_OK);
@@ -99,3 +100,4 @@ int main(void)
     }
     return 0;
 }
+
