@@ -3,6 +3,7 @@
 #include "journal_writer.h"
 #include "canban/journal.h"
 #include "sim_fs.h"
+#include "snapshot.h"
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -10,6 +11,7 @@
 #include <string.h>
 static cb_fs_status random_id(void *ctx,unsigned char *out,size_t n)
 { (void)ctx; memset(out,1,n); return CB_FS_OK; }
+static size_t reclaim_failures;
 static size_t run(size_t failure)
 {
     cb_sim_fs *sim=cb_sim_fs_create(); assert(sim); cb_fs *fs=cb_sim_fs_interface(sim);
@@ -51,12 +53,21 @@ static size_t run(size_t failure)
         assert(fs->read(fs->ctx,h,buf,sizeof(buf),&n)==CB_FS_OK && n==5 && !memcmp(buf,"image",5));
         assert(fs->close(fs->ctx,h)==CB_FS_OK);
     }
+    if (status==CB_CHECKPOINT_RECLAIM_FAILED) {
+        ++reclaim_failures; assert(actual.checkpoint_sequence==2);
+        assert(cb_snapshot_remove(fs,"journal","journal/000000000001.log")==CB_FS_OK);
+        cb_sim_fs_crash(sim);
+        assert(fs->open(fs->ctx,"journal/000000000001.log",CB_FS_READ,&h)==CB_FS_NOT_FOUND);
+        assert(fs->open(fs->ctx,"journal/000000000002.log",CB_FS_READ,&h)==CB_FS_OK);
+        assert(fs->close(fs->ctx,h)==CB_FS_OK);
+    }
     cb_sim_fs_destroy(sim); return calls;
 }
 int main(void)
 {
     size_t calls=run(0);
     for (size_t i=1;i<=calls;++i) (void)run(i);
+    assert(reclaim_failures>0);
     return 0;
 }
 
