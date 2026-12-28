@@ -21,6 +21,10 @@ static cb_fs_status failing_random(void *ctx,unsigned char *out,size_t size)
 #define SLICE(s) (cb_slice){s,sizeof(s)-1}
 int main(void)
 {
+    assert(cb_plan_writer_status(CB_WRITER_NO_MEMORY)==CB_PLAN_NO_MEMORY);
+    assert(cb_plan_writer_status(CB_WRITER_IO)==CB_PLAN_IO);
+    assert(cb_plan_writer_status(CB_WRITER_OUTCOME_UNKNOWN)==CB_PLAN_OUTCOME_UNKNOWN);
+    assert(cb_plan_writer_status(CB_WRITER_INVALID)==CB_PLAN_INVALID);
     cb_store_core core={0}; core.state=cb_state_create(); assert(core.state);
     unsigned a=0,b=0; cb_plan *first=NULL,*second=NULL;
     assert(cb_plan_board_create(&core,random_id,&a,SLICE("CB"),SLICE("Board"),SLICE(""),&first)==CB_PLAN_OK);

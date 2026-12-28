@@ -1,12 +1,22 @@
 #include "snapshot_load.h"
 #include "snapshot.h"
 #include "sim_fs.h"
+#include "canban/journal.h"
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
 #include <assert.h>
 #include <stdlib.h>
 #include <string.h>
+static cb_fs_status fail_read(void *ctx,cb_fs_handle h,void *buffer,size_t size,size_t *got)
+{ (void)ctx; (void)h; (void)buffer; (void)size; (void)got; return CB_FS_IO; }
+static uint64_t synthetic_bytes;
+static cb_fs_status oversized_read(void *ctx,cb_fs_handle h,void *buffer,size_t size,size_t *got)
+{
+    (void)ctx; (void)h;
+    uint64_t left=(uint64_t)CB_JOURNAL_MAX_PAYLOAD+1u-synthetic_bytes;
+    *got=left<size?(size_t)left:size; memset(buffer,'x',*got); synthetic_bytes+=*got; return CB_FS_OK;
+}
 int main(void)
 {
     const char *id="0123456789abcdef0123456789abcdef";
@@ -36,13 +46,37 @@ int main(void)
     assert(cb_snapshot_load(fs,state,&temps)==CB_LOAD_OK);
     assert(!strcmp(yyjson_get_str(yyjson_obj_get(cb_state_board_at(state,0),"name")),"A \"B\\C"));
     cb_owned_temps_free(&temps); cb_state_destroy(state);
-    const char *invalid[]={"", " \t\r\n", "1 2", "tru e", "\"unterminated", "{\"id\":1,\"id\":2}"};
+    const char *escape=strstr(escaped,"\\\""); assert(escape);
+    size_t padding=4095-(size_t)(escape-escaped); size=padding+strlen(escaped);
+    spaced=malloc(size); assert(spaced); memset(spaced,' ',padding); memcpy(spaced+padding,escaped,strlen(escaped));
+    assert(cb_snapshot_write(fs,dir,tmp,file,spaced,size)==CB_FS_OK); free(spaced);
+    state=cb_state_create(); assert(state); assert(cb_snapshot_load(fs,state,&temps)==CB_LOAD_OK);
+    assert(!strcmp(yyjson_get_str(yyjson_obj_get(cb_state_board_at(state,0),"name")),"A \"B\\C"));
+    cb_owned_temps_free(&temps); cb_state_destroy(state);
+    const char *invalid[]={"", " \t\r\n", "1 2", "tru e", "\"unterminated", "{\"id\":1,\"id\":2}",
+        "{\"id\":\"0123456789abcdef0123456789abcdef\",\"prefix\":\"CB\",\"name\":\"Board\",\"description\":\"\",\"revision\":1,\"next_card_number\":1,\"columns\":[{\"id\":\"0123456789abcdef0123456789abcdee\",\"name\":\"Backlog\"}],\"labels\":[],\"config\":{\"n\":1 2}}",
+        "{\"id\":\"0123456789abcdef0123456789abcdef\",\"prefix\":\"CB\",\"name\":\"Board\",\"description\":\"\",\"revision\":1,\"next_card_number\":1,\"columns\":[{\"id\":\"0123456789abcdef0123456789abcdee\",\"name\":\"Backlog\"}],\"labels\":[],\"config\":{\"n\":tru e}}"};
     for (size_t i=0;i<sizeof(invalid)/sizeof(invalid[0]);++i) {
         assert(cb_snapshot_write(fs,dir,tmp,file,invalid[i],strlen(invalid[i]))==CB_FS_OK);
         state=cb_state_create(); assert(state);
         assert(cb_snapshot_load(fs,state,&temps)==CB_LOAD_CORRUPT);
         cb_owned_temps_free(&temps); cb_state_destroy(state);
     }
+    assert(cb_snapshot_write(fs,dir,tmp,file,json,strlen(json))==CB_FS_OK);
+    cb_fs_status (*real_read)(void *,cb_fs_handle,void *,size_t,size_t *)=fs->read;
+    fs->read=fail_read;
+    for (size_t i=0;i<80;++i) {
+        state=cb_state_create(); assert(state);
+        assert(cb_snapshot_load(fs,state,&temps)==CB_LOAD_IO);
+        cb_owned_temps_free(&temps); cb_state_destroy(state);
+    }
+    fs->read=real_read; state=cb_state_create(); assert(state);
+    assert(cb_snapshot_load(fs,state,&temps)==CB_LOAD_OK);
+    cb_owned_temps_free(&temps); cb_state_destroy(state);
+    synthetic_bytes=0; fs->read=oversized_read; state=cb_state_create(); assert(state);
+    assert(cb_snapshot_load(fs,state,&temps)==CB_LOAD_CORRUPT);
+    assert(synthetic_bytes==(uint64_t)CB_JOURNAL_MAX_PAYLOAD+1u);
+    cb_owned_temps_free(&temps); cb_state_destroy(state); fs->read=real_read;
     state=cb_state_create(); assert(state);
     assert(fs->open(fs->ctx,"boards/0123456789abcdef0123456789abcdef/unexpected",CB_FS_CREATE_EXCLUSIVE,&h)==CB_FS_OK);
     assert(fs->close(fs->ctx,h)==CB_FS_OK);

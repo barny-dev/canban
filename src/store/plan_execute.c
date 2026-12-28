@@ -48,6 +48,19 @@ cb_plan_status cb_plan_prepare(const cb_store_core *store,cb_plan *plan)
 }
 
 typedef struct publication { cb_store_core *store; cb_plan *plan; } publication;
+cb_plan_status cb_plan_writer_status(cb_writer_status status)
+{
+    switch (status) {
+    case CB_WRITER_OK: return CB_PLAN_OK;
+    case CB_WRITER_OUTCOME_UNKNOWN: return CB_PLAN_OUTCOME_UNKNOWN;
+    case CB_WRITER_EXHAUSTED: return CB_PLAN_EXHAUSTED;
+    case CB_WRITER_TOO_LARGE: return CB_PLAN_TOO_LARGE;
+    case CB_WRITER_NO_MEMORY: return CB_PLAN_NO_MEMORY;
+    case CB_WRITER_INVALID: return CB_PLAN_INVALID;
+    case CB_WRITER_IO: return CB_PLAN_IO;
+    }
+    return CB_PLAN_IO;
+}
 static void publish(void *ctx,uint64_t seq)
 {
     (void)seq; publication *p=ctx; cb_state *old=p->store->state;
@@ -61,8 +74,6 @@ cb_plan_status cb_plan_execute(cb_store_core *store,cb_plan *plan,cb_plan_result
     if (prepared_status!=CB_PLAN_OK) return prepared_status;
     publication pub={store,plan}; cb_prepared_commit prepared={plan->payload,plan->size,plan->domain->no_op,publish,&pub};
     uint64_t sequence=0; cb_writer_status status=cb_commit_prepared(&store->writer,&prepared,&sequence);
-    if (status!=CB_WRITER_OK) return status==CB_WRITER_OUTCOME_UNKNOWN?CB_PLAN_OUTCOME_UNKNOWN:
-        status==CB_WRITER_EXHAUSTED?CB_PLAN_EXHAUSTED:status==CB_WRITER_TOO_LARGE?CB_PLAN_TOO_LARGE:
-        status==CB_WRITER_NO_MEMORY?CB_PLAN_NO_MEMORY:status==CB_WRITER_INVALID?CB_PLAN_INVALID:CB_PLAN_IO;
+    if (status!=CB_WRITER_OK) return cb_plan_writer_status(status);
     out->sequence=sequence; out->no_op=plan->domain->no_op; memcpy(out->primary_id,plan->domain->primary,33); return CB_PLAN_OK;
 }

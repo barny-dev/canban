@@ -11,4 +11,5 @@ struct cb_plan {
     uint64_t base_sequence;
 };
 cb_plan_status cb_plan_prepare(const cb_store_core *store,cb_plan *plan);
+cb_plan_status cb_plan_writer_status(cb_writer_status status);
 #endif

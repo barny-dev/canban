@@ -59,6 +59,17 @@ static cb_load_status read_image(loader *l,const char *path,int card,const char 
         }
         if (result!=CB_LOAD_OK) break;
     }
+    if (result==CB_LOAD_OK && pending) {
+        if (len==limit) result=CB_LOAD_CORRUPT;
+        else {
+            if (len==cap) {
+                char *p=realloc(bytes,len+1);
+                if (!p) result=CB_LOAD_NO_MEMORY;
+                else { bytes=p; cap=len+1; }
+            }
+            if (result==CB_LOAD_OK) bytes[len++]=' ';
+        }
+    }
     if (l->fs->close(l->fs->ctx,h)!=CB_FS_OK && result==CB_LOAD_OK) result=CB_LOAD_IO;
     if (result==CB_LOAD_OK) {
         yyjson_read_err error={0};
