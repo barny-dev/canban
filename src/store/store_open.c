@@ -67,6 +67,10 @@ static cb_store_open_status open_locked(cb_fs *fs,cb_fs_handle lock,cb_store_cor
     store=calloc(1,sizeof(*store)); if (!store) { result=CB_OPEN_NO_MEMORY; goto fail; }
     char path[40]; (void)snprintf(path,sizeof(path),"journal/%012llu.log",(unsigned long long)recovered.active_segment);
     cb_fs_handle h; if (fs->open(fs->ctx,path,CB_FS_READ_WRITE,&h)!=CB_FS_OK) { result=CB_OPEN_IO; goto fail; }
+    if (fs->flush(fs->ctx,h)!=CB_FS_OK || fs->sync_dir(fs->ctx,"journal")!=CB_FS_OK ||
+        fs->sync_dir(fs->ctx,"")!=CB_FS_OK) {
+        (void)fs->close(fs->ctx,h); result=CB_OPEN_IO; goto fail;
+    }
     if (fs->seek(fs->ctx,h,recovered.active_size)!=CB_FS_OK) { (void)fs->close(fs->ctx,h); result=CB_OPEN_IO; goto fail; }
     if (cb_writer_init(&store->writer,fs,h,recovered.active_segment,recovered.last_sequence,recovered.active_size)!=CB_WRITER_OK) {
         (void)fs->close(fs->ctx,h); result=CB_OPEN_CORRUPT; goto fail;
