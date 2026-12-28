@@ -17,6 +17,26 @@ static cb_fs_status clock_now(void *ctx,char out[21])
 { (void)ctx; memcpy(out,"2026-12-27T00:00:00Z",21); return CB_FS_OK; }
 static cb_fs_status monotonic(void *ctx,uint64_t *out) { *out=((test_context *)ctx)->now; return CB_FS_OK; }
 #define SLICE(s) (cb_slice){s,sizeof(s)-1}
+static cb_fs_status (*checkpoint_replace)(void *,const char *,const char *);
+static cb_fs_status (*checkpoint_unlink)(void *,const char *);
+static const char *checkpoint_card_path,*checkpoint_old_path;
+static int checkpoint_card_written,checkpoint_failed,checkpoint_fail_delete;
+static cb_fs_status interrupt_replace(void *ctx,const char *from,const char *to)
+{
+    if (!strcmp(to,"database.json") && !checkpoint_fail_delete && checkpoint_card_written) {
+        checkpoint_failed=1; return CB_FS_IO;
+    }
+    cb_fs_status status=checkpoint_replace(ctx,from,to);
+    if (status==CB_FS_OK && !strcmp(to,checkpoint_card_path)) checkpoint_card_written=1;
+    return status;
+}
+static cb_fs_status interrupt_unlink(void *ctx,const char *path)
+{
+    if (checkpoint_fail_delete && checkpoint_card_written && !strcmp(path,checkpoint_old_path)) {
+        checkpoint_failed=1; return CB_FS_IO;
+    }
+    return checkpoint_unlink(ctx,path);
+}
 static void crash_store(cb_sim_fs *sim,cb_store *s)
 { cb_sim_fs_crash(sim); cb_store_abort(s->core); free(s); }
 static void reused_card_id(int checkpoint_old_card)
@@ -52,8 +72,14 @@ static void reused_card_id(int checkpoint_old_card)
     (void)snprintf(tmp,sizeof(tmp),"%s/.canban-tmp-00000000000000000000000000000001",dir);
     (void)snprintf(path,sizeof(path),"%s/%s.json",dir,card);
     (void)snprintf(old_path,sizeof(old_path),"boards/%s/cards/%s.json",boards[0],card);
-    assert(cb_snapshot_write(fs,dir,tmp,path,result.primary_json,result.primary_length)==CB_FS_OK);
-    cb_commit_result_free(&result); crash_store(sim,store); store=NULL;
+    cb_commit_result_free(&result);
+    checkpoint_replace=fs->replace; checkpoint_unlink=fs->unlink;
+    checkpoint_card_path=path; checkpoint_old_path=old_path;
+    checkpoint_card_written=0; checkpoint_failed=0; checkpoint_fail_delete=checkpoint_old_card;
+    fs->replace=interrupt_replace; fs->unlink=interrupt_unlink;
+    assert(cb_store_checkpoint(store)==CB_IO_ERROR && checkpoint_card_written && checkpoint_failed);
+    fs->replace=checkpoint_replace; fs->unlink=checkpoint_unlink;
+    crash_store(sim,store); store=NULL;
     assert(cb_store_open(fs,&opts,&store)==CB_OK);
     cb_query q={0}; cb_query_result qr; q.kind=CB_GET_CARD; q.id=card;
     assert(cb_store_query(store,&q,&qr)==CB_OK && qr.sequence==5);

@@ -6,6 +6,12 @@
 #include <string.h>
 
 typedef struct loader { cb_fs *fs; cb_state *state; cb_owned_temps *temps; cb_load_status status; char board[33]; } loader;
+int cb_snapshot_account_raw(uint64_t *total,size_t chunk_size)
+{
+    const uint64_t limit=((uint64_t)CB_JOURNAL_MAX_PAYLOAD+1u)*1024u;
+    if (!total || *total>limit || (uint64_t)chunk_size>limit-*total) return 0;
+    *total+=(uint64_t)chunk_size; return 1;
+}
 static int temp_name(const char *name)
 {
     const char prefix[]=".canban-tmp-"; size_t n=sizeof(prefix)-1;
@@ -28,14 +34,12 @@ static cb_load_status read_image(loader *l,const char *path,int card,const char 
     if (fs_status!=CB_FS_OK) return fs_status==CB_FS_NOT_FOUND?CB_LOAD_CORRUPT:CB_LOAD_IO;
     char chunk[4096],*bytes=NULL; size_t len=0,cap=0,significant=0;
     const size_t limit=(size_t)CB_JOURNAL_MAX_PAYLOAD*2u+1u;
-    const uint64_t raw_limit=((uint64_t)CB_JOURNAL_MAX_PAYLOAD+1u)*1024u;
     uint64_t raw=0; int in_string=0,escaped=0,pending=0; cb_load_status result=CB_LOAD_OK;
     for (;;) {
         size_t n=0; fs_status=l->fs->read(l->fs->ctx,h,chunk,sizeof(chunk),&n);
         if (fs_status!=CB_FS_OK || n>sizeof(chunk)) { result=CB_LOAD_IO; break; }
         if (!n) break;
-        if ((uint64_t)n>raw_limit-raw) { result=CB_LOAD_CORRUPT; break; }
-        raw+=(uint64_t)n;
+        if (!cb_snapshot_account_raw(&raw,n)) { result=CB_LOAD_CORRUPT; break; }
         for (size_t i=0;i<n;++i) {
             unsigned char c=(unsigned char)chunk[i];
             if (!in_string && (c==' ' || c=='\t' || c=='\r' || c=='\n')) { pending=1; continue; }

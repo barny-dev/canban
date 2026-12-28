@@ -130,3 +130,11 @@ The original review and its findings above are retained. The fixes below preserv
 Local strict-warning journal-reader tests passed, including ASan/UBSan with leak detection disabled because LeakSanitizer cannot operate under the local tracing environment. CMake, CTest and yyjson are not installed locally. CI run [52251643121](https://github.com/barny-dev/canban/actions/runs/52251643121) found an invalid large-config test fixture; the object-root correction is in `5c76305c374410b4211bde5b2670cc9b9caa78ca`. Run [52252371901](https://github.com/barny-dev/canban/actions/runs/52252371901) passed all five required jobs at `d734439643f1432e89b4c64103e151698f8c7112`. Final-head CI must be checked separately.
 
 **Outstanding:** R05 remains assigned to task 4; R06 and R07 remain assigned to task 3. Stage 01 is not complete. The untested allocation and raw-limit paths noted above remain limitations of these focused regressions.
+
+## 2/5 — Follow-up regression coverage
+
+- R03: `tests/store/test_store_crash.c` now interrupts the actual checkpoint before manifest replacement for the snapshot-ahead case and before removing A/X for the two-snapshot case. It verifies B/X was materialized before the fault, then power-crashes and checks replay and cleanup.
+- R04: `cb_snapshot_account_raw` is the same checked accounting path used during streaming. `tests/store/test_snapshot_load.c` checks its actual raw limit immediately below, at and above the boundary and checks overflow handling without scanning 64 GiB. `tests/store/test_allocation_failure.c` repeatedly injects a snapshot-buffer allocation failure and checks its classification and handle cleanup.
+- R08: `tests/store/test_allocation_failure.c` injects failure specifically at frame allocation via a test-only writer object; it checks the public CB_INTERNAL result, no filesystem calls, no state or sequence change, an unpoisoned writer, and a successful subsequent mutation. Its test-local allocator uses the requested size as the trigger, with no mutable global allocator state.
+
+The allocation tests use test-only compiled objects, leaving the production allocator and public API unchanged. CI must pass on the commit containing this follow-up. R05 remains assigned to task 4; R06–R07 remain assigned to task 3. Stage 01 is not complete.

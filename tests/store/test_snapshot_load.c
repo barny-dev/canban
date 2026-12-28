@@ -19,6 +19,13 @@ static cb_fs_status oversized_read(void *ctx,cb_fs_handle h,void *buffer,size_t 
 }
 int main(void)
 {
+    const uint64_t raw_limit=((uint64_t)CB_JOURNAL_MAX_PAYLOAD+1u)*1024u;
+    uint64_t raw=raw_limit-4096;
+    assert(cb_snapshot_account_raw(&raw,4095) && raw==raw_limit-1);
+    assert(!cb_snapshot_account_raw(&raw,2) && raw==raw_limit-1);
+    assert(cb_snapshot_account_raw(&raw,1) && raw==raw_limit);
+    assert(cb_snapshot_account_raw(&raw,0) && !cb_snapshot_account_raw(&raw,1));
+    raw=UINT64_MAX; assert(!cb_snapshot_account_raw(&raw,1) && raw==UINT64_MAX);
     const char *id="0123456789abcdef0123456789abcdef";
     const char *dir="boards/0123456789abcdef0123456789abcdef";
     const char *file="boards/0123456789abcdef0123456789abcdef/board.json";
