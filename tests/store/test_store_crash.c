@@ -37,7 +37,9 @@ static void reused_card_id(int checkpoint_old_card)
     unsigned card_seed=ctx.seed;
     memset(&command,0,sizeof(command)); command.kind=CB_CARD_CREATE; command.board_id=boards[0];
     command.as.card_create.column_id=columns[0]; command.as.card_create.title=SLICE("Card"); command.as.card_create.description=SLICE("");
-    assert(cb_store_execute(store,&command,&result)==CB_OK); memcpy(card,result.primary_id,33); cb_commit_result_free(&result);
+    assert(cb_store_execute(store,&command,&result)==CB_OK); memcpy(card,result.primary_id,33);
+    size_t old_size=result.primary_length; char *old_image=malloc(old_size); assert(old_image);
+    memcpy(old_image,result.primary_json,old_size); cb_commit_result_free(&result);
     if (checkpoint_old_card) assert(cb_store_checkpoint(store)==CB_OK);
     memset(&command,0,sizeof(command)); command.kind=CB_CARD_DELETE; command.board_id=boards[0]; command.entity_id=card;
     assert(cb_store_execute(store,&command,&result)==CB_OK); cb_commit_result_free(&result);
@@ -61,7 +63,15 @@ static void reused_card_id(int checkpoint_old_card)
     assert(cb_store_checkpoint(store)==CB_OK); assert(cb_store_close(store)==CB_OK);
     cb_fs_handle h; assert(fs->open(fs->ctx,old_path,CB_FS_READ,&h)==CB_FS_NOT_FOUND);
     assert(cb_store_open(fs,&opts,&store)==CB_OK); assert(cb_store_query(store,&q,&qr)==CB_OK && qr.sequence==5);
-    cb_query_result_free(&qr); assert(cb_store_close(store)==CB_OK); cb_sim_fs_destroy(sim);
+    cb_query_result_free(&qr); assert(cb_store_close(store)==CB_OK); store=NULL;
+    /* If both cards remain after replay, committed logical uniqueness wins. */
+    (void)snprintf(dir,sizeof(dir),"boards/%s/cards",boards[0]);
+    (void)snprintf(tmp,sizeof(tmp),"%s/.canban-tmp-00000000000000000000000000000001",dir);
+    assert(cb_snapshot_write(fs,dir,tmp,old_path,old_image,old_size)==CB_FS_OK); free(old_image);
+    assert(cb_store_open(fs,&opts,&store)==CB_CORRUPT && !store);
+    assert(cb_snapshot_remove(fs,dir,old_path)==CB_FS_OK);
+    assert(cb_store_open(fs,&opts,&store)==CB_OK); assert(cb_store_close(store)==CB_OK);
+    cb_sim_fs_destroy(sim);
 }
 static size_t test_run(size_t failure,int during_checkpoint)
 {
