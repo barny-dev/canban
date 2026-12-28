@@ -46,6 +46,25 @@ int main(void)
     assert(fs->write(fs->ctx,h,length,4,&n)==CB_FS_OK && n==4);
     assert(fs->flush(fs->ctx,h)==CB_FS_OK && fs->close(fs->ctx,h)==CB_FS_OK);
     count=0; assert(cb_recover_journal(fs,0,visit,&count,&result)==CB_READER_OK && count==2);
+    /* A final-looking checksum fault is not recoverable in a sealed segment. */
+    unsigned char sealed_header[CB_JOURNAL_HEADER_SIZE];
+    assert(cb_journal_header_encode(sealed_header,2,3)==CB_JOURNAL_OK);
+    assert(fs->open(fs->ctx,"journal/000000000002.log",CB_FS_CREATE_EXCLUSIVE,&h)==CB_FS_OK);
+    assert(fs->write(fs->ctx,h,sealed_header,sizeof(sealed_header),&n)==CB_FS_OK && n==sizeof(sealed_header));
+    assert(fs->close(fs->ctx,h)==CB_FS_OK);
+    assert(fs->open(fs->ctx,"journal/000000000001.log",CB_FS_READ_WRITE,&h)==CB_FS_OK);
+    assert(fs->seek(fs->ctx,h,original_size-1)==CB_FS_OK);
+    unsigned char damaged=(unsigned char)(after[original_size-1]^1u);
+    assert(fs->write(fs->ctx,h,&damaged,1,&n)==CB_FS_OK && n==1);
+    assert(fs->close(fs->ctx,h)==CB_FS_OK);
+    count=0; assert(cb_recover_journal(fs,0,visit,&count,&result)==CB_READER_CORRUPT);
+    assert(fs->open(fs->ctx,"journal/000000000001.log",CB_FS_READ_WRITE,&h)==CB_FS_OK);
+    assert(fs->seek(fs->ctx,h,original_size-1)==CB_FS_OK);
+    assert(fs->read(fs->ctx,h,length,1,&got)==CB_FS_OK && got==1 && length[0]==damaged);
+    assert(fs->seek(fs->ctx,h,original_size-1)==CB_FS_OK);
+    assert(fs->write(fs->ctx,h,after+original_size-1,1,&n)==CB_FS_OK && n==1);
+    assert(fs->flush(fs->ctx,h)==CB_FS_OK && fs->close(fs->ctx,h)==CB_FS_OK);
+    assert(fs->unlink(fs->ctx,"journal/000000000002.log")==CB_FS_OK);
     /* A damaged length must not hide a complete later record. */
     assert(fs->open(fs->ctx,"journal/000000000001.log",CB_FS_READ_WRITE,&h)==CB_FS_OK);
     assert(fs->seek(fs->ctx,h,CB_JOURNAL_HEADER_SIZE+5)==CB_FS_OK);
@@ -82,7 +101,8 @@ int main(void)
     assert(fs->open(fs->ctx,"journal/000000000002.log",CB_FS_READ,&h)==CB_FS_OK);
     assert(fs->read(fs->ctx,h,after,sizeof(after),&got)==CB_FS_OK && got==3 && !memcmp(after,"CBJ",3));
     assert(fs->close(fs->ctx,h)==CB_FS_OK);
-    assert(fs->unlink(fs->ctx,"journal/000000000002.log")==CB_FS_OK);
+    count=0; assert(cb_recover_journal(fs,1,visit,&count,&result)==CB_READER_OK && result.last_sequence==1);
+    assert(fs->open(fs->ctx,"journal/000000000002.log",CB_FS_READ,&h)==CB_FS_NOT_FOUND);
     /* A surviving later segment proves the absence of the intermediate one. */
     assert(fs->open(fs->ctx,"journal/000000000003.log",CB_FS_CREATE_EXCLUSIVE,&h)==CB_FS_OK);
     unsigned char header[CB_JOURNAL_HEADER_SIZE]; assert(cb_journal_header_encode(header,3,3)==CB_JOURNAL_OK);
