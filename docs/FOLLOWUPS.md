@@ -16,3 +16,24 @@
   trigger a checkpoint after 100 effective transactions. A post-commit
   maintenance failure is reported in `maintenance_status`; it does not turn
   an acknowledged commit into a failed command.
+
+## macOS CI capacity (2026-12-28)
+
+GitHub-hosted macOS jobs have repeatedly remained queued or been cancelled
+before any build steps execute. The macOS job execution timeout is now 45
+minutes; a longer execution timeout does not guarantee runner allocation.
+For Stage 01, macOS success is temporarily optional under the exception in
+[AGENTS.md](../AGENTS.md). Keep the native job enabled and report its status.
+
+If runner scarcity persists, evaluate [Namespace](https://namespace.so/pricing)
+as a managed, on-demand Apple Silicon GitHub Actions runner. It can provide
+native macOS coverage without operating a physical Mac. Verify availability,
+runner labels, compiler/CMake prerequisites, cost controls and filesystem test
+semantics before changing CI. Indicative Developer pay-as-you-go pricing
+checked 2026-12-28: 4 vCPU / 7 GB at $0.06 per minute (about $0.30 for a
+five-minute run, or $30 per 100 such runs), excluding any other fees or taxes;
+confirm current pricing before adoption. No purchase, account creation or CI
+migration is authorized by this note.
+
+Fly.io Sprites are another option for persistent Linux development/build
+environments, but cannot substitute for native macOS filesystem testing.

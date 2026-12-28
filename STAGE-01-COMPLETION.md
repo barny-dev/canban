@@ -138,3 +138,28 @@ Local strict-warning journal-reader tests passed, including ASan/UBSan with leak
 - R08: `tests/store/test_allocation_failure.c` injects failure specifically at frame allocation via a test-only writer object; it checks the public CB_INTERNAL result, no filesystem calls, no state or sequence change, an unpoisoned writer, and a successful subsequent mutation. Its test-local allocator uses the requested size as the trigger, with no mutable global allocator state.
 
 The allocation tests use test-only compiled objects, leaving the production allocator and public API unchanged. CI must pass on the commit containing this follow-up. R05 remains assigned to task 4; R06–R07 remain assigned to task 3. Stage 01 is not complete.
+
+## 2/5 — Independent fix review and temporary CI exception (2026-12-28)
+
+The independent re-review accepted R01–R04 and R08 at exact head
+`b904cecf3a3f5dfff92d7884a749d94ea8291aa9`; no additional production
+corrections were identified. The complete review is persisted in Dropbox at
+`/canban/canban-01-completion-02-review-fixes.md`. Remaining narrow assertion
+coverage for R03/R04 belongs with task 3. R06–R07 (test coverage), R05
+(checkpoint scheduling and reclamation retry), and final acceptance remain
+open.
+
+The owner authorized temporarily treating macOS CI success as optional for
+Stage 01. At `9481ee589c38645d69839f28e5ca6f8c7729b5f4`,
+[CI run 52339124079](https://github.com/barny-dev/canban/actions/runs/52339124079)
+passed Linux GCC, Linux Clang, Windows MSVC (portable components) and Linux
+sanitizer; macOS was still queued at the time of this note. Earlier macOS retries
+were cancelled before executing build steps. The timeout-only workflow change
+does not alter production code or tests. See [AGENTS.md](AGENTS.md) for the
+temporary acceptance criteria and [docs/FOLLOWUPS.md](docs/FOLLOWUPS.md) for
+the native runner alternative. Verify mandatory jobs on the latest head;
+do not claim macOS validation when the job has not run.
+
+**Disposition:** correctness corrections accepted; continue task 3 after
+mandatory exact-head CI validation. Stage 01 as a whole remains incomplete
+and PR #2 is not ready to merge.

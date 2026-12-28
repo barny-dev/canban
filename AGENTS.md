@@ -65,6 +65,19 @@ Before declaring an implementation task complete:
 - Investigate failures before classifying them as unrelated or environmental.
 - If CI is genuinely unavailable, report the specific blocker and distinguish verified from unverified behavior.
 
+#### Temporary Stage 01 macOS exception (2026-12-28)
+
+Per the project owner's decision, a successful macOS Clang job is optional for
+Stage 01 while GitHub-hosted macOS runners are unreliable. Linux GCC, Linux
+Clang, Windows MSVC (portable components) and Linux sanitizer jobs remain
+mandatory and must succeed on the latest PR head. Keep the macOS job enabled
+and report its actual result. A queued or infrastructure-cancelled job does not
+block acceptance; it is not evidence of macOS validation. Investigate actual
+build or test failures rather than dismissing them as runner availability.
+Revisit this exception after runner availability improves or before relying on
+macOS-specific support. See [docs/FOLLOWUPS.md](docs/FOLLOWUPS.md) for an
+alternative native runner option.
+
 ### Final implementation report
 
 Include:
