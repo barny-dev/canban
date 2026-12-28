@@ -113,7 +113,13 @@ static size_t test_run(size_t failure,int during_checkpoint)
     yyjson_doc_free(doc); cb_commit_result_free(&result);
     memset(&command,0,sizeof(command)); command.kind=CB_CARD_CREATE; command.board_id=board;
     command.as.card_create.column_id=column; command.as.card_create.title=SLICE("Card"); command.as.card_create.description=SLICE("");
-    if (during_checkpoint) { assert(cb_store_execute(store,&command,&result)==CB_OK); cb_commit_result_free(&result); }
+    if (during_checkpoint) {
+        /* Force rotation without requiring a 16 MiB simulated file, so the
+         * checkpoint enumeration also reaches old-segment reclamation. */
+        store->core->writer.size=16u*1024u*1024u;
+        assert(cb_store_execute(store,&command,&result)==CB_OK && store->core->writer.segment==2);
+        cb_commit_result_free(&result);
+    }
     cb_sim_fs_fail_after(sim,failure);
     if (failure) cb_sim_fs_interrupt_at_fault(sim);
     cb_status status=during_checkpoint?cb_store_checkpoint(store):cb_store_execute(store,&command,&result);
@@ -124,6 +130,7 @@ static size_t test_run(size_t failure,int during_checkpoint)
     crash_store(sim,store); store=NULL;
     if (!failure) cb_sim_fs_short_reads(sim,17);
     assert(cb_store_open(fs,&opts,&store)==CB_OK);
+    if (during_checkpoint) assert(store->core->writer.segment==2);
     cb_query q={0}; cb_query_result qr; q.kind=CB_LIST_CARDS;
     assert(cb_store_query(store,&q,&qr)==CB_OK); doc=yyjson_read(qr.json,qr.length,0); assert(doc);
     size_t count=yyjson_arr_size(yyjson_doc_get_root(doc));

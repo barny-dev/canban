@@ -90,6 +90,17 @@ static size_t test_run(size_t failure,int kind,const char *expected,char **captu
         assert(yyjson_equals_str(yyjson_obj_get(anchor,"id"),ids[1]));
     }
     yyjson_doc_free(doc); cb_query_result_free(&qr);
+    /* Recovery must allow another acknowledged mutation and another crash. */
+    memset(&command,0,sizeof(command)); command.kind=CB_BOARD_CREATE;
+    command.as.board_create.prefix=SLICE("NX"); command.as.board_create.name=SLICE("Next");
+    command.as.board_create.description=SLICE("");
+    assert(cb_store_execute(store,&command,&result)==CB_OK);
+    char next_board[33]; memcpy(next_board,result.primary_id,33); cb_commit_result_free(&result);
+    char *continued=capture(store);
+    crash_store(sim,store); store=NULL; assert(cb_store_open(fs,&opts,&store)==CB_OK);
+    after=capture(store); assert(!strcmp(after,continued)); free(after); free(continued);
+    memset(&q,0,sizeof(q)); q.kind=CB_GET_BOARD; q.id=next_board;
+    assert(cb_store_query(store,&q,&qr)==CB_OK); cb_query_result_free(&qr);
     assert(cb_store_close(store)==CB_OK); cb_sim_fs_destroy(sim); return calls;
 }
 int main(void)

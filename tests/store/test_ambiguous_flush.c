@@ -42,6 +42,19 @@ static void run(int full)
     assert(cb_store_query(store,&q,&qr)==CB_OK); doc=yyjson_read(qr.json,qr.length,0); assert(doc);
     assert(yyjson_arr_size(yyjson_doc_get_root(doc))==(full?0u:1u));
     yyjson_doc_free(doc); cb_query_result_free(&qr);
+    memset(&command,0,sizeof(command)); command.kind=CB_CARD_CREATE; command.board_id=board;
+    command.as.card_create.column_id=column; command.as.card_create.title=SLICE("Continued");
+    command.as.card_create.description=SLICE("");
+    assert(cb_store_execute(store,&command,&result)==CB_OK);
+    doc=yyjson_read(result.primary_json,result.primary_length,0); assert(doc);
+    assert(yyjson_get_uint(yyjson_obj_get(yyjson_doc_get_root(doc),"number"))==(full?1u:2u));
+    yyjson_doc_free(doc); cb_commit_result_free(&result);
+    cb_sim_fs_crash(sim); cb_store_abort(store->core); free(store); store=NULL;
+    assert(cb_store_open(fs,&opts,&store)==CB_OK);
+    assert(cb_store_query(store,&q,&qr)==CB_OK); doc=yyjson_read(qr.json,qr.length,0); assert(doc);
+    assert(yyjson_arr_size(yyjson_doc_get_root(doc))==(full?1u:2u));
+    yyjson_doc_free(doc); cb_query_result_free(&qr);
     assert(cb_store_close(store)==CB_OK); cb_sim_fs_destroy(sim);
 }
 int main(void) { run(0); run(1); return 0; }
+

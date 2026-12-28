@@ -5,6 +5,7 @@
 #undef NDEBUG
 #endif
 #include <assert.h>
+#include <stdlib.h>
 #include <string.h>
 typedef struct context { unsigned seed; } context;
 static cb_fs_status random_id(void *ctx,unsigned char *out,size_t n)
@@ -60,5 +61,20 @@ int main(void)
     cb_slice search=SLICE("review"); q.search=&search; query(store,&q,only,1);
     search=SLICE("Review"); query(store,&q,NULL,0); q.search=NULL;
     q.board_id=b; const char *other[]={id3}; query(store,&q,other,1);
+    q.board_id=a; q.column_id=a2; const char *column_only[]={id2}; query(store,&q,column_only,1);
+    q.column_id=a1; q.assignee=&alice; q.label_id=label; query(store,&q,only,1);
+    q.label_id=NULL; q.assignee=NULL; q.column_id=NULL; q.board_id=NULL;
+    memset(&q,0,sizeof(q)); q.kind=CB_GET_CARD; q.id=id1;
+    cb_query_result retained; assert(cb_store_query(store,&q,&retained)==CB_OK);
+    char *copy=malloc(retained.length+1); assert(copy);
+    memcpy(copy,retained.json,retained.length); copy[retained.length]='\0';
+    memset(&cmd,0,sizeof(cmd)); cmd.kind=CB_CARD_UPDATE; cmd.entity_id=id1;
+    cmd.expected=(cb_expected_revision){1,1}; cb_slice changed=SLICE("Changed"); cmd.as.card_update.title=&changed;
+    assert(cb_store_execute(store,&cmd,&result)==CB_OK); cb_commit_result_free(&result);
+    assert(!memcmp(copy,retained.json,retained.length));
+    cb_query_result current; assert(cb_store_query(store,&q,&current)==CB_OK);
+    assert(current.sequence>retained.sequence && strcmp(copy,current.json));
+    free(copy); cb_query_result_free(&retained); cb_query_result_free(&current);
     assert(cb_store_close(store)==CB_OK); cb_sim_fs_destroy(sim); return 0;
 }
+
