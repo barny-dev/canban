@@ -67,6 +67,31 @@ int main(void)
     assert(cb_domain_plan_command(&existing,&command,&in,&need,&first,&actual)==CB_PLAN_OK && first->change_count==2);
     assert(first->changes[0].is_delete && first->changes[0].is_card && !strcmp(first->changes[0].card_id,card_id));
     assert(first->changes[1].is_delete && !first->changes[1].is_card);
-    cb_domain_plan_destroy(first); yyjson_doc_free(f.board); yyjson_doc_free(f.card);
+    cb_domain_plan_destroy(first); first=NULL;
+    yyjson_doc_free(f.board); yyjson_doc_free(f.card);
+    const char *max_board="{\"id\":\"11111111111111111111111111111111\",\"name\":\"Old\",\"revision\":9007199254740991,\"next_card_number\":1,\"columns\":[{\"id\":\"33333333333333333333333333333333\",\"name\":\"Open\"}],\"labels\":[]}";
+    f.board=yyjson_read(max_board,strlen(max_board),0); f.card=NULL; assert(f.board);
+    cb_domain_view only_board={&f,one,none,board_at,missing};
+    memset(&command,0,sizeof(command)); command.kind=CB_BOARD_UPDATE; command.board_id=board_id;
+    command.as.board_update.name=&renamed;
+    assert(cb_domain_plan_command(&only_board,&command,&in,&need,&first,&actual)==CB_PLAN_EXHAUSTED && !first);
+    memset(&command,0,sizeof(command)); command.kind=CB_CARD_CREATE; command.board_id=board_id;
+    command.as.card_create.column_id="33333333333333333333333333333333";
+    command.as.card_create.title=SLICE("Task"); command.as.card_create.description=SLICE("");
+    assert(cb_domain_plan_command(&only_board,&command,&in,&need,&first,&actual)==CB_PLAN_EXHAUSTED && !first);
+    const char *max_card="{\"id\":\"22222222222222222222222222222222\",\"board_id\":\"11111111111111111111111111111111\",\"revision\":9007199254740991,\"title\":\"Old\",\"labels\":[],\"checklist\":[]}";
+    f.card=yyjson_read(max_card,strlen(max_card),0); assert(f.card);
+    memset(&command,0,sizeof(command)); command.kind=CB_CARD_UPDATE; command.entity_id=card_id;
+    command.as.card_update.title=&renamed;
+    assert(cb_domain_plan_command(&existing,&command,&in,&need,&first,&actual)==CB_PLAN_EXHAUSTED && !first);
+    yyjson_doc_free(f.card); yyjson_doc_free(f.board);
+    const char *max_number="{\"id\":\"11111111111111111111111111111111\",\"revision\":1,\"next_card_number\":9007199254740991,\"columns\":[{\"id\":\"33333333333333333333333333333333\",\"name\":\"Open\"}],\"labels\":[]}";
+    f.board=yyjson_read(max_number,strlen(max_number),0); assert(f.board);
+    memset(&command,0,sizeof(command)); command.kind=CB_CARD_CREATE; command.board_id=board_id;
+    command.as.card_create.column_id="33333333333333333333333333333333";
+    command.as.card_create.title=SLICE("Task"); command.as.card_create.description=SLICE("");
+    assert(cb_domain_plan_command(&only_board,&command,&in,&need,&first,&actual)==CB_PLAN_EXHAUSTED && !first);
+    yyjson_doc_free(f.board);
     return 0;
 }
+
