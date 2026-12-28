@@ -163,3 +163,16 @@ do not claim macOS validation when the job has not run.
 **Disposition:** correctness corrections accepted; continue task 3 after
 mandatory exact-head CI validation. Stage 01 as a whole remains incomplete
 and PR #2 is not ready to merge.
+
+## 3/5 — Coverage work in progress
+
+The existing store and multi-entity crash enumerations now assert that every
+configured before-effect fault actually fired. The journal framing test checks
+the full golden frame and header, including the CRC bytes. These additions do
+not complete task 3: the complete acceptance matrix and the remaining fault,
+checkpoint/reclamation, domain/API and recovery scenarios still require audit
+and coverage. The simulator models file and directory durability separately,
+but its power crash discards unsynchronized effects; process-only restart and
+selective persistence need separate treatment. CI must be checked on the final
+head of the completed task.
+

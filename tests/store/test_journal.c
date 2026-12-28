@@ -19,6 +19,8 @@ int main(void)
     assert(cb_crc32c("", 0) == 0);
     assert(cb_journal_header_encode(header, 1, 42) == CB_JOURNAL_OK);
     assert(memcmp(header, "CBJNL001\1\0\0\0\0\0\0\0\52\0\0\0\0\0\0\0", 24) == 0);
+    static const uint8_t header_crc[] = {0x09, 0x5b, 0x6d, 0xb7};
+    assert(memcmp(header + 24, header_crc, sizeof(header_crc)) == 0);
     for (size_t i = 0; i < sizeof(header); ++i)
         assert(cb_journal_header_decode(header, i, &segment, &first) == CB_JOURNAL_TRUNCATED);
     assert(cb_journal_header_decode(header, sizeof(header), &segment, &first) == CB_JOURNAL_OK);
@@ -30,6 +32,9 @@ int main(void)
     assert(cb_journal_record_encode(frame, sizeof(frame), 42, payload, strlen(payload), &written) == CB_JOURNAL_OK);
     assert(written == strlen(payload) + CB_JOURNAL_RECORD_OVERHEAD);
     assert(memcmp(frame, "CBTX\16\0\0\0\52\0\0\0\0\0\0\0", 16) == 0);
+    static const uint8_t record_crc[] = {0x28, 0x44, 0x79, 0x52};
+    assert(memcmp(frame + 16, payload, strlen(payload)) == 0);
+    assert(memcmp(frame + 16 + strlen(payload), record_crc, sizeof(record_crc)) == 0);
     for (size_t i = 0; i < written; ++i)
         assert(cb_journal_record_decode(frame, i, &record) == CB_JOURNAL_TRUNCATED);
     assert(cb_journal_record_decode(frame, written, &record) == CB_JOURNAL_OK);
@@ -43,3 +48,4 @@ int main(void)
     puts("journal framing tests passed");
     return 0;
 }
+
