@@ -1,12 +1,14 @@
 #include "canban/store.h"
 #include "store_internal.h"
 #include "sim_fs.h"
+#include "snapshot.h"
 #include <yyjson.h>
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
 #include <assert.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 typedef struct test_context { unsigned seed; uint64_t now; } test_context;
 static cb_fs_status random_id(void *ctx,unsigned char *out,size_t n)
@@ -17,6 +19,50 @@ static cb_fs_status monotonic(void *ctx,uint64_t *out) { *out=((test_context *)c
 #define SLICE(s) (cb_slice){s,sizeof(s)-1}
 static void crash_store(cb_sim_fs *sim,cb_store *s)
 { cb_sim_fs_crash(sim); cb_store_abort(s->core); free(s); }
+static void reused_card_id(int checkpoint_old_card)
+{
+    cb_sim_fs *sim=cb_sim_fs_create(); assert(sim); cb_fs *fs=cb_sim_fs_interface(sim);
+    test_context ctx={0,0}; cb_store_options opts={random_id,&ctx,clock_now,NULL,monotonic,&ctx}; cb_store *store=NULL;
+    assert(cb_store_create(fs,&opts,&store)==CB_OK);
+    cb_command command={0}; cb_commit_result result; char boards[2][33],columns[2][33],card[33];
+    for (size_t i=0;i<2;++i) {
+        memset(&command,0,sizeof(command)); command.kind=CB_BOARD_CREATE;
+        command.as.board_create.prefix=i?SLICE("BB"):SLICE("AA"); command.as.board_create.name=SLICE("Board"); command.as.board_create.description=SLICE("");
+        assert(cb_store_execute(store,&command,&result)==CB_OK); memcpy(boards[i],result.primary_id,33);
+        yyjson_doc *doc=yyjson_read(result.primary_json,result.primary_length,0); assert(doc);
+        memcpy(columns[i],yyjson_get_str(yyjson_obj_get(yyjson_arr_get(yyjson_obj_get(yyjson_doc_get_root(doc),"columns"),0),"id")),33);
+        yyjson_doc_free(doc); cb_commit_result_free(&result);
+    }
+    if (!checkpoint_old_card) assert(cb_store_checkpoint(store)==CB_OK);
+    unsigned card_seed=ctx.seed;
+    memset(&command,0,sizeof(command)); command.kind=CB_CARD_CREATE; command.board_id=boards[0];
+    command.as.card_create.column_id=columns[0]; command.as.card_create.title=SLICE("Card"); command.as.card_create.description=SLICE("");
+    assert(cb_store_execute(store,&command,&result)==CB_OK); memcpy(card,result.primary_id,33); cb_commit_result_free(&result);
+    if (checkpoint_old_card) assert(cb_store_checkpoint(store)==CB_OK);
+    memset(&command,0,sizeof(command)); command.kind=CB_CARD_DELETE; command.board_id=boards[0]; command.entity_id=card;
+    assert(cb_store_execute(store,&command,&result)==CB_OK); cb_commit_result_free(&result);
+    ctx.seed=card_seed;
+    memset(&command,0,sizeof(command)); command.kind=CB_CARD_CREATE; command.board_id=boards[1];
+    command.as.card_create.column_id=columns[1]; command.as.card_create.title=SLICE("Reused"); command.as.card_create.description=SLICE("");
+    assert(cb_store_execute(store,&command,&result)==CB_OK && !strcmp(result.primary_id,card) && result.sequence==5);
+    char dir[96],tmp[160],path[160],old_path[160];
+    (void)snprintf(dir,sizeof(dir),"boards/%s/cards",boards[1]);
+    (void)snprintf(tmp,sizeof(tmp),"%s/.canban-tmp-00000000000000000000000000000001",dir);
+    (void)snprintf(path,sizeof(path),"%s/%s.json",dir,card);
+    (void)snprintf(old_path,sizeof(old_path),"boards/%s/cards/%s.json",boards[0],card);
+    assert(cb_snapshot_write(fs,dir,tmp,path,result.primary_json,result.primary_length)==CB_FS_OK);
+    cb_commit_result_free(&result); crash_store(sim,store); store=NULL;
+    assert(cb_store_open(fs,&opts,&store)==CB_OK);
+    cb_query q={0}; cb_query_result qr; q.kind=CB_GET_CARD; q.id=card;
+    assert(cb_store_query(store,&q,&qr)==CB_OK && qr.sequence==5);
+    yyjson_doc *doc=yyjson_read(qr.json,qr.length,0); assert(doc);
+    assert(!strcmp(yyjson_get_str(yyjson_obj_get(yyjson_doc_get_root(doc),"board_id")),boards[1]));
+    yyjson_doc_free(doc); cb_query_result_free(&qr);
+    assert(cb_store_checkpoint(store)==CB_OK); assert(cb_store_close(store)==CB_OK);
+    cb_fs_handle h; assert(fs->open(fs->ctx,old_path,CB_FS_READ,&h)==CB_FS_NOT_FOUND);
+    assert(cb_store_open(fs,&opts,&store)==CB_OK); assert(cb_store_query(store,&q,&qr)==CB_OK && qr.sequence==5);
+    cb_query_result_free(&qr); assert(cb_store_close(store)==CB_OK); cb_sim_fs_destroy(sim);
+}
 static size_t test_run(size_t failure,int during_checkpoint)
 {
     cb_sim_fs *sim=cb_sim_fs_create(); assert(sim); cb_fs *fs=cb_sim_fs_interface(sim);
@@ -52,6 +98,7 @@ static size_t test_run(size_t failure,int during_checkpoint)
 }
 int main(void)
 {
+    reused_card_id(0); reused_card_id(1);
     size_t command_calls=test_run(0,0), checkpoint_calls=test_run(0,1);
     for (size_t i=1;i<=command_calls;++i) (void)test_run(i,0);
     for (size_t i=1;i<=checkpoint_calls;++i) (void)test_run(i,1);
