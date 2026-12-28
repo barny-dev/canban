@@ -20,7 +20,7 @@ struct cb_sim_fs {
     handle handles[MAX_HANDLES];
     size_t calls, failure, max_write, max_read;
     unsigned generation;
-    int fail_flush_after_effect;
+    int fail_flush_after_effect, fail_write_after_effect;
     int interrupt_at_fault;
     struct cb_sim_fs *crash_image;
 };
@@ -126,7 +126,9 @@ static cb_fs_status sim_write(void *v,cb_fs_handle h,const void *buf,size_t size
     if (p->offset>n->size) memset(n->data+n->size,0,p->offset-n->size);
     if (size) memcpy(n->data+p->offset,buf,size);
     p->offset+=size; if (p->offset>n->size) n->size=p->offset;
-    *out=size; return CB_FS_OK;
+    *out=size;
+    if (s->fail_write_after_effect) { s->fail_write_after_effect=0; return CB_FS_IO; }
+    return CB_FS_OK;
 }
 static cb_fs_status sim_seek(void *v,cb_fs_handle h,uint64_t offset)
 {
@@ -260,12 +262,13 @@ void cb_sim_fs_crash(cb_sim_fs *s)
         node *n=&s->nodes[i]; memcpy(n->data,n->durable,n->durable_size);
         n->size=n->durable_size; n->locked=0;
     }
-    s->failure=0; s->calls=0; s->fail_flush_after_effect=0; s->interrupt_at_fault=0;
+    s->failure=0; s->calls=0; s->fail_flush_after_effect=0; s->fail_write_after_effect=0; s->interrupt_at_fault=0;
 }
 void cb_sim_fs_fail_after(cb_sim_fs *s,size_t n) { if (s) { s->calls=0; s->failure=n; } }
 void cb_sim_fs_short_writes(cb_sim_fs *s,size_t n) { if (s) s->max_write=n; }
 void cb_sim_fs_short_reads(cb_sim_fs *s,size_t n) { if (s) s->max_read=n; }
 void cb_sim_fs_fail_next_flush_after_effect(cb_sim_fs *s) { if (s) s->fail_flush_after_effect=1; }
+void cb_sim_fs_fail_next_write_after_effect(cb_sim_fs *s) { if (s) s->fail_write_after_effect=1; }
 size_t cb_sim_fs_calls(const cb_sim_fs *s) { return s ? s->calls : 0; }
 int cb_sim_fs_fault_pending(const cb_sim_fs *s) { return s && s->failure != 0; }
 void cb_sim_fs_interrupt_at_fault(cb_sim_fs *s) { if (s) s->interrupt_at_fault=1; }
@@ -275,6 +278,7 @@ cb_fs_status cb_sim_fs_persist_prefix(cb_sim_fs *s,const char *path,size_t lengt
     int i=find(s->live,path); if (i<0) return CB_FS_NOT_FOUND;
     node *n=&s->nodes[s->live[i].inode];
     if (n->directory || length<n->durable_size || length>n->size) return CB_FS_INVALID;
-    memcpy(n->durable,n->data,length); n->durable_size=length; return CB_FS_OK;
+    memcpy(n->durable+n->durable_size,n->data+n->durable_size,length-n->durable_size);
+    n->durable_size=length; return CB_FS_OK;
 }
 

@@ -17,6 +17,8 @@ void cb_sim_fs_short_writes(cb_sim_fs *sim, size_t max_bytes);
 void cb_sim_fs_short_reads(cb_sim_fs *sim, size_t max_bytes);
 /* The next file flush takes effect but returns an I/O error. */
 void cb_sim_fs_fail_next_flush_after_effect(cb_sim_fs *sim);
+/* The next file write takes effect but returns an I/O error. */
+void cb_sim_fs_fail_next_write_after_effect(cb_sim_fs *sim);
 size_t cb_sim_fs_calls(const cb_sim_fs *sim);
 /* True when the configured before-effect fault has not yet fired. */
 int cb_sim_fs_fault_pending(const cb_sim_fs *sim);

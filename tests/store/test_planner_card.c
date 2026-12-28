@@ -49,6 +49,13 @@ int main(void)
     item.id=item_id; update.title=NULL; card_exp.value=3;
     assert(cb_plan_card_update(s,card,card_exp,&update,random_id,&seed,clock_now,NULL,&plan,&actual)==CB_PLAN_OK);
     assert(cb_plan_execute(s,plan,&result)==CB_PLAN_OK && result.no_op); cb_plan_destroy(plan);
+    cb_checklist_update_item duplicate[2]={item,item}; update.checklist=duplicate; update.checklist_count=2;
+    cb_sim_fs_fail_after(sim,0);
+    assert(cb_plan_card_update(s,card,card_exp,&update,random_id,&seed,clock_now,NULL,&plan,&actual)==CB_PLAN_INVALID);
+    assert(cb_sim_fs_calls(sim)==0);
+    duplicate[0].id="ffffffffffffffffffffffffffffffff"; update.checklist_count=1;
+    assert(cb_plan_card_update(s,card,card_exp,&update,random_id,&seed,clock_now,NULL,&plan,&actual)==CB_PLAN_INVALID);
+    assert(cb_sim_fs_calls(sim)==0);
     card_exp.value=2; assert(cb_plan_card_delete(s,card,card_exp,&plan,&actual)==CB_PLAN_CONFLICT && actual==3);
     card_exp.value=3; assert(cb_plan_card_delete(s,card,card_exp,&plan,&actual)==CB_PLAN_OK);
     assert(cb_plan_execute(s,plan,&result)==CB_PLAN_OK); cb_plan_destroy(plan);
@@ -60,3 +67,4 @@ int main(void)
     assert(cb_store_open_core(fs,&s)==CB_OPEN_OK && s->writer.sequence==8 && cb_state_card_count(s->state)==1);
     cb_store_abort(s); cb_sim_fs_destroy(sim); return 0;
 }
+
