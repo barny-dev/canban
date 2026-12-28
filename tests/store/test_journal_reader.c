@@ -20,6 +20,10 @@ int main(void)
     assert(cb_journal_record_encode(m.bytes+m.size,sizeof(m.bytes)-m.size,42,"{}",2,&n)==CB_JOURNAL_OK); m.size+=n;
     size_t complete=m.size; unsigned count=0; cb_reader_result result;
     assert(cb_journal_read(&fs,0,visit,&count,&result)==CB_READER_OK && count==2 && result.last_sequence==42 && result.valid_bytes==complete);
+    /* Swallow the second frame exactly to EOF via a corrupted first length. */
+    m.bytes[CB_JOURNAL_HEADER_SIZE+4]=(unsigned char)(complete-CB_JOURNAL_HEADER_SIZE-CB_JOURNAL_RECORD_OVERHEAD);
+    count=0; assert(cb_journal_read(&fs,0,visit,&count,&result)==CB_READER_CORRUPT && count==0);
+    m.bytes[CB_JOURNAL_HEADER_SIZE+4]=2;
     --m.size; count=0;
     assert(cb_journal_read(&fs,0,visit,&count,&result)==CB_READER_TORN && count==1 && result.last_sequence==41);
     m.size=complete; m.bytes[CB_JOURNAL_HEADER_SIZE+16]^=1; count=0;

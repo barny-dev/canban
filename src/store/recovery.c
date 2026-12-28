@@ -70,7 +70,8 @@ cb_reader_status cb_recover_journal(cb_fs *fs,uint64_t checkpoint,cb_reader_visi
         if (opened!=CB_FS_OK) { result=CB_READER_IO; goto done; }
         uint64_t segment=0,first=0;
         cb_reader_status s=read_header(fs,h,&segment,&first);
-        if (s==CB_READER_TORN && i+1==files.len && i>0 && files.ids[i]==previous_id+1) {
+        if (s==CB_READER_TORN && i+1==files.len && i>0 && files.ids[i]==previous_id+1 &&
+            previous_last>=previous_first && previous_last>=checkpoint) {
             if (fs->close(fs->ctx,h)!=CB_FS_OK || fs->unlink(fs->ctx,path)!=CB_FS_OK || fs->sync_dir(fs->ctx,"journal")!=CB_FS_OK) { result=CB_READER_IO; goto done; }
             break;
         }
@@ -86,7 +87,8 @@ cb_reader_status cb_recover_journal(cb_fs *fs,uint64_t checkpoint,cb_reader_visi
         }
         cb_reader_result read_result;
         s=cb_journal_read(fs,h,apply,&state,&read_result);
-        if ((s==CB_READER_TORN || s==CB_READER_FINAL_CHECKSUM) && i+1==files.len) {
+        if ((s==CB_READER_TORN || s==CB_READER_FINAL_CHECKSUM) && i+1==files.len &&
+            read_result.last_sequence>=checkpoint) {
             if (fs->truncate(fs->ctx,h,read_result.valid_bytes)!=CB_FS_OK || fs->flush(fs->ctx,h)!=CB_FS_OK) s=CB_READER_IO;
             else s=CB_READER_OK;
         }
