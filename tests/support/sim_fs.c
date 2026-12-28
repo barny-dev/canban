@@ -269,4 +269,12 @@ void cb_sim_fs_fail_next_flush_after_effect(cb_sim_fs *s) { if (s) s->fail_flush
 size_t cb_sim_fs_calls(const cb_sim_fs *s) { return s ? s->calls : 0; }
 int cb_sim_fs_fault_pending(const cb_sim_fs *s) { return s && s->failure != 0; }
 void cb_sim_fs_interrupt_at_fault(cb_sim_fs *s) { if (s) s->interrupt_at_fault=1; }
+cb_fs_status cb_sim_fs_persist_prefix(cb_sim_fs *s,const char *path,size_t length)
+{
+    if (!s || !path) return CB_FS_INVALID;
+    int i=find(s->live,path); if (i<0) return CB_FS_NOT_FOUND;
+    node *n=&s->nodes[s->live[i].inode];
+    if (n->directory || length<n->durable_size || length>n->size) return CB_FS_INVALID;
+    memcpy(n->durable,n->data,length); n->durable_size=length; return CB_FS_OK;
+}
 

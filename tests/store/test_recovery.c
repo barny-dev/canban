@@ -35,11 +35,72 @@ static void sequence_case(uint64_t second,int valid)
     else assert(status==CB_READER_CORRUPT);
     assert(fs->open(fs->ctx,"journal/000000000001.log",CB_FS_READ,&h)==CB_FS_OK);
     assert(fs->read(fs->ctx,h,after,sizeof(after),&n)==CB_FS_OK && n==original && !memcmp(before,after,n));
-    assert(fs->close(fs->ctx,h)==CB_FS_OK); cb_sim_fs_destroy(sim);
+    assert(fs->close(fs->ctx,h)==CB_FS_OK);
+    if (valid) {
+        /* A malformed first record header with a valid later frame is
+         * corruption, not an invitation to scan forward and resume. */
+        assert(fs->open(fs->ctx,"journal/000000000001.log",CB_FS_READ_WRITE,&h)==CB_FS_OK);
+        assert(fs->seek(fs->ctx,h,CB_JOURNAL_HEADER_SIZE)==CB_FS_OK);
+        assert(fs->write(fs->ctx,h,"X",1,&n)==CB_FS_OK && n==1);
+        assert(fs->flush(fs->ctx,h)==CB_FS_OK && fs->close(fs->ctx,h)==CB_FS_OK);
+        before[CB_JOURNAL_HEADER_SIZE]='X'; count=0;
+        assert(cb_recover_journal(fs,1,visit_second,&count,&result)==CB_READER_CORRUPT && count==0);
+        assert(fs->open(fs->ctx,"journal/000000000001.log",CB_FS_READ,&h)==CB_FS_OK);
+        assert(fs->read(fs->ctx,h,after,sizeof(after),&n)==CB_FS_OK && n==original && !memcmp(before,after,n));
+        assert(fs->close(fs->ctx,h)==CB_FS_OK);
+    }
+    cb_sim_fs_destroy(sim);
+}
+static void torn_resume(void)
+{
+    cb_sim_fs *sim=cb_sim_fs_create(); assert(sim); cb_fs *fs=cb_sim_fs_interface(sim);
+    cb_fs_handle lock,h; uint64_t seq; cb_journal_writer writer;
+    assert(cb_bootstrap_create(fs,random_id,NULL,&lock)==CB_FS_OK);
+    assert(fs->open(fs->ctx,"journal/000000000001.log",CB_FS_READ_WRITE,&h)==CB_FS_OK);
+    assert(fs->seek(fs->ctx,h,CB_JOURNAL_HEADER_SIZE)==CB_FS_OK);
+    assert(cb_writer_init(&writer,fs,h,1,0,CB_JOURNAL_HEADER_SIZE)==CB_WRITER_OK);
+    assert(cb_writer_append(&writer,valid_payload,strlen(valid_payload),&seq)==CB_WRITER_OK && seq==1);
+    assert(cb_writer_append(&writer,valid_payload,strlen(valid_payload),&seq)==CB_WRITER_OK && seq==2);
+    uint64_t torn_size=writer.size-3;
+    assert(cb_writer_close(&writer)==CB_WRITER_OK);
+    assert(fs->open(fs->ctx,"journal/000000000001.log",CB_FS_READ_WRITE,&h)==CB_FS_OK);
+    assert(fs->truncate(fs->ctx,h,torn_size)==CB_FS_OK && fs->flush(fs->ctx,h)==CB_FS_OK);
+    assert(fs->close(fs->ctx,h)==CB_FS_OK);
+    cb_recovery_result result; unsigned count=0;
+    assert(cb_recover_journal(fs,0,visit,&count,&result)==CB_READER_OK && count==1 && result.last_sequence==1);
+    assert(fs->open(fs->ctx,"journal/000000000001.log",CB_FS_READ_WRITE,&h)==CB_FS_OK);
+    assert(fs->seek(fs->ctx,h,result.active_size)==CB_FS_OK);
+    assert(cb_writer_init(&writer,fs,h,result.active_segment,result.last_sequence,result.active_size)==CB_WRITER_OK);
+    assert(cb_writer_append(&writer,valid_payload,strlen(valid_payload),&seq)==CB_WRITER_OK && seq==2);
+    assert(cb_writer_close(&writer)==CB_WRITER_OK); cb_sim_fs_crash(sim); count=0;
+    assert(cb_recover_journal(fs,0,visit,&count,&result)==CB_READER_OK && count==2 && result.last_sequence==2);
+    cb_sim_fs_destroy(sim);
+}
+static void partial_persistence(void)
+{
+    unsigned char frame[2048]; size_t written;
+    assert(cb_journal_record_encode(frame,sizeof(frame),1,valid_payload,strlen(valid_payload),&written)==CB_JOURNAL_OK);
+    const size_t cuts[]={0,1,15,16,written-1,written};
+    for (size_t i=0;i<sizeof(cuts)/sizeof(*cuts);++i) {
+        cb_sim_fs *sim=cb_sim_fs_create(); assert(sim); cb_fs *fs=cb_sim_fs_interface(sim);
+        cb_fs_handle lock,h; size_t n;
+        assert(cb_bootstrap_create(fs,random_id,NULL,&lock)==CB_FS_OK);
+        const char *path="journal/000000000001.log";
+        assert(fs->open(fs->ctx,path,CB_FS_READ_WRITE,&h)==CB_FS_OK);
+        assert(fs->seek(fs->ctx,h,CB_JOURNAL_HEADER_SIZE)==CB_FS_OK);
+        assert(fs->write(fs->ctx,h,frame,written,&n)==CB_FS_OK && n==written);
+        assert(cb_sim_fs_persist_prefix(sim,path,CB_JOURNAL_HEADER_SIZE+cuts[i])==CB_FS_OK);
+        cb_sim_fs_crash(sim); cb_recovery_result result; unsigned count=0;
+        assert(cb_recover_journal(fs,0,visit,&count,&result)==CB_READER_OK);
+        assert(count==(cuts[i]==written?1u:0u) && result.last_sequence==count);
+        cb_sim_fs_crash(sim); count=0;
+        assert(cb_recover_journal(fs,0,visit,&count,&result)==CB_READER_OK);
+        assert(count==(cuts[i]==written?1u:0u)); cb_sim_fs_destroy(sim);
+    }
 }
 int main(void)
 {
-    sequence_case(2,1); sequence_case(1,0); sequence_case(3,0);
+    sequence_case(2,1); sequence_case(1,0); sequence_case(3,0); torn_resume(); partial_persistence();
     cb_sim_fs *sim=cb_sim_fs_create(); assert(sim); cb_fs *fs=cb_sim_fs_interface(sim);
     cb_fs_handle lock,h; size_t n; uint64_t sequence;
     assert(cb_bootstrap_create(fs,random_id,NULL,&lock)==CB_FS_OK);

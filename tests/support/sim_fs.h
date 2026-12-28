@@ -23,5 +23,8 @@ int cb_sim_fs_fault_pending(const cb_sim_fs *sim);
 /* Preserve the filesystem image from just before the injected failure.  The
  * next crash uses that image, discarding effects of error-path cleanup. */
 void cb_sim_fs_interrupt_at_fault(cb_sim_fs *sim);
+/* Model selected unsynchronized file bytes reaching storage before a crash.
+ * The prefix may extend, but may not roll back, already durable bytes. */
+cb_fs_status cb_sim_fs_persist_prefix(cb_sim_fs *sim,const char *path,size_t length);
 #endif
 

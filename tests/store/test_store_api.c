@@ -5,6 +5,7 @@
 #undef NDEBUG
 #endif
 #include <assert.h>
+#include <stdio.h>
 #include <string.h>
 static cb_fs_status random_id(void *ctx,unsigned char *out,size_t n)
 { unsigned *x=ctx; ++*x; memset(out,(int)(*x & 255),n); return CB_FS_OK; }
@@ -13,6 +14,38 @@ static cb_fs_status clock_now(void *ctx,char out[21])
 static cb_fs_status monotonic(void *ctx,uint64_t *out)
 { (void)ctx; *out=1; return CB_FS_OK; }
 #define SLICE(s) (cb_slice){s,sizeof(s)-1}
+static void malformed_snapshot_and_entry(void)
+{
+    cb_sim_fs *sim=cb_sim_fs_create(); assert(sim); cb_fs *fs=cb_sim_fs_interface(sim);
+    unsigned seed=0; cb_store_options opts={random_id,&seed,clock_now,NULL,monotonic,NULL}; cb_store *store=NULL;
+    assert(cb_store_create(fs,&opts,&store)==CB_OK);
+    cb_command cmd={0}; cb_commit_result result; cmd.kind=CB_BOARD_CREATE;
+    cmd.as.board_create.prefix=SLICE("AA"); cmd.as.board_create.name=SLICE("Board");
+    cmd.as.board_create.description=SLICE("");
+    assert(cb_store_execute(store,&cmd,&result)==CB_OK); char board[33]; memcpy(board,result.primary_id,33);
+    cb_commit_result_free(&result); assert(cb_store_close(store)==CB_OK); store=NULL;
+    cb_fs_handle h; size_t n; char path[128],saved[4096];
+    assert(snprintf(path,sizeof(path),"boards/%s/board.json",board)>0);
+    assert(fs->open(fs->ctx,path,CB_FS_READ_WRITE,&h)==CB_FS_OK);
+    assert(fs->read(fs->ctx,h,saved,sizeof(saved),&n)==CB_FS_OK && n>0); size_t saved_size=n;
+    assert(fs->truncate(fs->ctx,h,0)==CB_FS_OK && fs->seek(fs->ctx,h,0)==CB_FS_OK);
+    assert(fs->write(fs->ctx,h,"{}",2,&n)==CB_FS_OK && n==2);
+    assert(fs->flush(fs->ctx,h)==CB_FS_OK && fs->close(fs->ctx,h)==CB_FS_OK);
+    assert(cb_store_open(fs,&opts,&store)==CB_CORRUPT && !store);
+    assert(fs->open(fs->ctx,path,CB_FS_READ_WRITE,&h)==CB_FS_OK);
+    assert(fs->truncate(fs->ctx,h,0)==CB_FS_OK && fs->seek(fs->ctx,h,0)==CB_FS_OK);
+    assert(fs->write(fs->ctx,h,saved,saved_size,&n)==CB_FS_OK && n==saved_size);
+    assert(fs->flush(fs->ctx,h)==CB_FS_OK && fs->close(fs->ctx,h)==CB_FS_OK);
+    assert(fs->open(fs->ctx,"journal/unexpected",CB_FS_CREATE_EXCLUSIVE,&h)==CB_FS_OK);
+    assert(fs->flush(fs->ctx,h)==CB_FS_OK && fs->close(fs->ctx,h)==CB_FS_OK);
+    assert(fs->sync_dir(fs->ctx,"journal")==CB_FS_OK);
+    assert(cb_store_open(fs,&opts,&store)==CB_CORRUPT && !store);
+    assert(fs->open(fs->ctx,"journal/unexpected",CB_FS_READ,&h)==CB_FS_OK);
+    assert(fs->close(fs->ctx,h)==CB_FS_OK && fs->unlink(fs->ctx,"journal/unexpected")==CB_FS_OK);
+    assert(fs->sync_dir(fs->ctx,"journal")==CB_FS_OK);
+    assert(cb_store_open(fs,&opts,&store)==CB_OK && cb_store_close(store)==CB_OK);
+    cb_sim_fs_destroy(sim);
+}
 static void label_updates(void)
 {
     cb_sim_fs *sim=cb_sim_fs_create(); assert(sim); cb_fs *fs=cb_sim_fs_interface(sim);
@@ -92,6 +125,6 @@ int main(void)
     memset(&q,0,sizeof(q)); q.kind=CB_LIST_BOARDS; assert(cb_store_query(store,&q,&qr)==CB_OK);
     doc=yyjson_read(qr.json,qr.length,0); assert(doc && yyjson_arr_size(yyjson_doc_get_root(doc))==0);
     yyjson_doc_free(doc); cb_query_result_free(&qr); assert(cb_store_close(store)==CB_OK);
-    cb_sim_fs_destroy(sim); label_updates(); return 0;
+    cb_sim_fs_destroy(sim); label_updates(); malformed_snapshot_and_entry(); return 0;
 }
 

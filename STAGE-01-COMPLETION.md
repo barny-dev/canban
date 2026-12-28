@@ -172,7 +172,29 @@ the full golden frame and header, including the CRC bytes. These additions do
 not complete task 3: the complete acceptance matrix and the remaining fault,
 checkpoint/reclamation, domain/API and recovery scenarios still require audit
 and coverage. The simulator models file and directory durability separately,
-but its power crash discards unsynchronized effects; process-only restart and
-selective persistence need separate treatment. CI must be checked on the final
+with the default power crash discarding unsynchronized effects; process-only
+restart and selected partial persistence receive separate tests. CI must be checked on the final
 head of the completed task.
+
+### Coverage audit and additional work
+
+| Obligation | Concrete test evidence | Remaining limitation |
+|---|---|---|
+| Board/column/label/card planning, WIP and moves | `test_domain_plan`, `test_planner_board`, `test_planner_column`, `test_planner_card`, `test_planner_move`, `test_planner_timestamp`, `test_store_api` | Pure planning is not exercised for every command and the complete invalid-input, checklist and counter-exhaustion cross-product remains incomplete. |
+| Query filters, ordering and result ownership | `test_query` exercises board, column, label, assignee, literal search, ordering and retained results across a later update. | Does not enumerate every combination or every ties-and-boundaries case. |
+| Framing, CRC and bounds | `test_journal` checks full golden bytes and CRC vector; `test_journal_writer` checks rotation and an oversized valid record. | Maximum payload is checked against an undersized destination; no full 64 MiB payload is round-tripped. |
+| Card creation, rebalancing, column relocation/deletion, board deletion | `test_store_crash` and `test_complex_crash` enumerate call-boundary faults, require each fault to fire, compare whole states, and issue another acknowledged write after recovery. | These operation loops discard unsynchronized effects; selected partial file persistence is separately tested in `test_recovery`. |
+| Checkpoint and reclamation | `test_store_crash` forces rotation before enumerating checkpoint boundaries, including reclaim; `test_checkpoint` checks durable manifest/image ordering and active segment retention. | Automated reclamation retry and scheduling remain task 4; repeated materialization/deletion and selective-persistence combinations are not exhaustive. |
+| Ambiguous append/flush and out-of-space | `test_ambiguous_flush` checks poison, durable-but-error recovery and oversized simulator failure, then a later durable write. `test_journal_writer` checks short writes and poisoning. | The simulator injects an after-effect flush error but not a general after-effect append error. |
+| Recovery, corruption and missing suffix | `test_recovery` checks retained prefix, sequence gaps and duplicates, invalid framing, checksum evidence, torn-tail repair/resumption, truncated highest header, invalid schema, missing intermediate segment and an externally removed suffix with no surviving evidence. `test_store_api` rejects malformed snapshot and unexpected managed journal entry. | This is not a Cartesian enumeration of every corruption position and snapshot type. External deletion of synchronized data is distinct from simulated crash loss. |
+| Short I/O, initialization, locks, POSIX paths | `test_store_crash` reopens with short reads, `test_sim_fs` enumerates initialization and append faults, `test_bootstrap` and `test_posix_fs` cover locking and managed symlinks. `test_store_open` covers process-only reopen and durability barriers. | Real process kill is not a power failure; Windows filesystem support remains explicitly deferred. |
+| Parser, process and sanitizers | `test_parser_smoke` mutates and truncates valid and invalid seeds with a fixed seed; `test_process_crash` uses process kill/reopen; CI runs the sanitizer target. | Fuzz smoke is not an exhaustive fuzzing campaign. |
+
+The before-effect fault model can capture the durable image at the fault boundary
+and discard later cleanup effects on power crash. `test_recovery` also persists
+selected prefixes of an unsynchronized append. The simulator does not enumerate
+arbitrary partial persistence of unsynchronized bytes or names. A passing test
+therefore does not establish every filesystem-permitted crash image. Task 3 must
+not be marked complete until the remaining assigned coverage has been assessed
+and either implemented or explicitly justified.
 
