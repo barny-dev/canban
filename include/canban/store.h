@@ -16,6 +16,8 @@ typedef enum cb_status {
     CB_UNSUPPORTED_VERSION, CB_INTERNAL
 } cb_status;
 typedef struct cb_commit_result {
+    /* On conflict, actual_revision is the current revision; the expected
+     * revision remains available in the caller's command. */
     uint64_t sequence,actual_revision;
     int no_op;
     cb_status maintenance_status; /* commit remains successful if maintenance fails */

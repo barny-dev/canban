@@ -62,6 +62,7 @@ cb_plan_status cb_plan_execute(cb_store_core *store,cb_plan *plan,cb_plan_result
     publication pub={store,plan}; cb_prepared_commit prepared={plan->payload,plan->size,plan->domain->no_op,publish,&pub};
     uint64_t sequence=0; cb_writer_status status=cb_commit_prepared(&store->writer,&prepared,&sequence);
     if (status!=CB_WRITER_OK) return status==CB_WRITER_OUTCOME_UNKNOWN?CB_PLAN_OUTCOME_UNKNOWN:
-        status==CB_WRITER_EXHAUSTED?CB_PLAN_EXHAUSTED:status==CB_WRITER_TOO_LARGE?CB_PLAN_TOO_LARGE:CB_PLAN_IO;
+        status==CB_WRITER_EXHAUSTED?CB_PLAN_EXHAUSTED:status==CB_WRITER_TOO_LARGE?CB_PLAN_TOO_LARGE:
+        status==CB_WRITER_NO_MEMORY?CB_PLAN_NO_MEMORY:status==CB_WRITER_INVALID?CB_PLAN_INVALID:CB_PLAN_IO;
     out->sequence=sequence; out->no_op=plan->domain->no_op; memcpy(out->primary_id,plan->domain->primary,33); return CB_PLAN_OK;
 }

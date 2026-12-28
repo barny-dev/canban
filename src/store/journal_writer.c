@@ -35,7 +35,7 @@ cb_writer_status cb_writer_append(cb_journal_writer *w, const void *payload,
     if (w->sequence == CB_JOURNAL_MAX_SEQUENCE) return CB_WRITER_EXHAUSTED;
     size_t total=length+CB_JOURNAL_RECORD_OVERHEAD, written=0;
     unsigned char *record=malloc(total);
-    if (!record) return CB_WRITER_IO;
+    if (!record) return CB_WRITER_NO_MEMORY;
     if (cb_journal_record_encode(record,total,w->sequence+1,payload,length,&written) != CB_JOURNAL_OK) {
         free(record); return CB_WRITER_INVALID;
     }

@@ -6,7 +6,7 @@
 
 typedef enum cb_writer_status {
     CB_WRITER_OK, CB_WRITER_INVALID, CB_WRITER_TOO_LARGE,
-    CB_WRITER_EXHAUSTED, CB_WRITER_IO, CB_WRITER_OUTCOME_UNKNOWN
+    CB_WRITER_EXHAUSTED, CB_WRITER_IO, CB_WRITER_OUTCOME_UNKNOWN, CB_WRITER_NO_MEMORY
 } cb_writer_status;
 
 typedef struct cb_journal_writer {
