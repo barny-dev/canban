@@ -62,6 +62,7 @@ static size_t test_run(size_t failure,int kind,const char *expected,char **captu
     else { command.kind=CB_CARD_MOVE; command.entity_id=ids[12]; command.expected=(cb_expected_revision){1,1}; command.as.card_move.destination=first; command.as.card_move.anchor.before=ids[1]; }
     char *before=capture(store);
     cb_sim_fs_short_writes(sim,64); cb_sim_fs_fail_after(sim,failure);
+    if (failure) cb_sim_fs_interrupt_at_fault(sim);
     cb_status status=cb_store_execute(store,&command,&result); size_t calls=cb_sim_fs_calls(sim);
     if (failure) assert(!cb_sim_fs_fault_pending(sim));
     if (status==CB_OK) cb_commit_result_free(&result);

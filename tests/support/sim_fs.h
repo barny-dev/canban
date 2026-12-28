@@ -20,5 +20,8 @@ void cb_sim_fs_fail_next_flush_after_effect(cb_sim_fs *sim);
 size_t cb_sim_fs_calls(const cb_sim_fs *sim);
 /* True when the configured before-effect fault has not yet fired. */
 int cb_sim_fs_fault_pending(const cb_sim_fs *sim);
+/* Preserve the filesystem image from just before the injected failure.  The
+ * next crash uses that image, discarding effects of error-path cleanup. */
+void cb_sim_fs_interrupt_at_fault(cb_sim_fs *sim);
 #endif
 

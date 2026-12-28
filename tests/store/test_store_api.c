@@ -13,6 +13,41 @@ static cb_fs_status clock_now(void *ctx,char out[21])
 static cb_fs_status monotonic(void *ctx,uint64_t *out)
 { (void)ctx; *out=1; return CB_FS_OK; }
 #define SLICE(s) (cb_slice){s,sizeof(s)-1}
+static void label_updates(void)
+{
+    cb_sim_fs *sim=cb_sim_fs_create(); assert(sim); cb_fs *fs=cb_sim_fs_interface(sim);
+    unsigned seed=0; cb_store_options opts={random_id,&seed,clock_now,NULL,monotonic,NULL}; cb_store *store=NULL;
+    assert(cb_store_create(fs,&opts,&store)==CB_OK);
+    cb_command cmd={0}; cb_commit_result result;
+    cmd.kind=CB_BOARD_CREATE; cmd.as.board_create.prefix=SLICE("AA");
+    cmd.as.board_create.name=SLICE("Board"); cmd.as.board_create.description=SLICE("");
+    assert(cb_store_execute(store,&cmd,&result)==CB_OK); char board[33]; memcpy(board,result.primary_id,33);
+    cb_commit_result_free(&result);
+    memset(&cmd,0,sizeof(cmd)); cmd.kind=CB_LABEL_ADD; cmd.board_id=board;
+    cmd.expected=(cb_expected_revision){1,1}; cmd.as.label.name=SLICE("First");
+    assert(cb_store_execute(store,&cmd,&result)==CB_OK && result.sequence==2);
+    char label[33]; memcpy(label,result.primary_id,33); cb_commit_result_free(&result);
+    cmd.kind=CB_LABEL_UPDATE; cmd.entity_id=label; cmd.expected.value=2; cmd.as.label.name=SLICE("Updated");
+    assert(cb_store_execute(store,&cmd,&result)==CB_OK && result.sequence==3); cb_commit_result_free(&result);
+    cmd.expected.value=3; cb_sim_fs_fail_after(sim,0);
+    assert(cb_store_execute(store,&cmd,&result)==CB_OK && result.no_op && result.sequence==3);
+    assert(cb_sim_fs_calls(sim)==0); cb_commit_result_free(&result);
+    cmd.expected.value=2;
+    assert(cb_store_execute(store,&cmd,&result)==CB_CONFLICT && result.actual_revision==3);
+    assert(cb_sim_fs_calls(sim)==0);
+    cmd.expected.value=3; cmd.as.label.name=SLICE("");
+    assert(cb_store_execute(store,&cmd,&result)==CB_INVALID_ARGUMENT && cb_sim_fs_calls(sim)==0);
+    assert(cb_store_close(store)==CB_OK); store=NULL;
+    assert(cb_store_open(fs,&opts,&store)==CB_OK);
+    cb_query q={0}; cb_query_result qr; q.kind=CB_GET_BOARD; q.id=board;
+    assert(cb_store_query(store,&q,&qr)==CB_OK && qr.sequence==3);
+    yyjson_doc *doc=yyjson_read(qr.json,qr.length,0); assert(doc);
+    yyjson_val *labels=yyjson_obj_get(yyjson_doc_get_root(doc),"labels");
+    assert(yyjson_arr_size(labels)==1);
+    assert(yyjson_equals_str(yyjson_obj_get(yyjson_arr_get(labels,0),"name"),"Updated"));
+    yyjson_doc_free(doc); cb_query_result_free(&qr);
+    assert(cb_store_close(store)==CB_OK); cb_sim_fs_destroy(sim);
+}
 int main(void)
 {
     cb_sim_fs *sim=cb_sim_fs_create(); assert(sim); cb_fs *fs=cb_sim_fs_interface(sim);
@@ -57,5 +92,6 @@ int main(void)
     memset(&q,0,sizeof(q)); q.kind=CB_LIST_BOARDS; assert(cb_store_query(store,&q,&qr)==CB_OK);
     doc=yyjson_read(qr.json,qr.length,0); assert(doc && yyjson_arr_size(yyjson_doc_get_root(doc))==0);
     yyjson_doc_free(doc); cb_query_result_free(&qr); assert(cb_store_close(store)==CB_OK);
-    cb_sim_fs_destroy(sim); return 0;
+    cb_sim_fs_destroy(sim); label_updates(); return 0;
 }
+

@@ -21,9 +21,23 @@ struct cb_sim_fs {
     size_t calls, failure, max_write, max_read;
     unsigned generation;
     int fail_flush_after_effect;
+    int interrupt_at_fault;
+    struct cb_sim_fs *crash_image;
 };
 static int fail(cb_sim_fs *s)
-{ ++s->calls; if (s->failure && s->calls==s->failure) { s->failure=0; return 1; } return 0; }
+{
+    ++s->calls;
+    if (s->failure && s->calls==s->failure) {
+        if (s->interrupt_at_fault) {
+            s->crash_image=malloc(sizeof(*s));
+            if (!s->crash_image) abort();
+            memcpy(s->crash_image,s,sizeof(*s));
+            s->crash_image->crash_image=NULL;
+        }
+        s->failure=0; return 1;
+    }
+    return 0;
+}
 static int find(const entry *entries,const char *path)
 { for (int i=0;i<MAX_ENTRIES;++i) if (entries[i].used && !strcmp(entries[i].path,path)) return i; return -1; }
 static int unused_entry(entry *entries)
@@ -231,18 +245,22 @@ cb_sim_fs *cb_sim_fs_create(void)
     s->nodes[0].used=1; s->nodes[0].directory=1;
     s->fs=(cb_fs){s,sim_open,sim_read,sim_write,sim_seek,sim_truncate,sim_flush,sim_close,sim_mkdir,sim_list,sim_sync_dir,sim_replace,sim_unlink,sim_rmdir,sim_lock,sim_unlock}; return s;
 }
-void cb_sim_fs_destroy(cb_sim_fs *s) { free(s); }
+void cb_sim_fs_destroy(cb_sim_fs *s) { if (s) free(s->crash_image); free(s); }
 cb_fs *cb_sim_fs_interface(cb_sim_fs *s) { return s ? &s->fs : NULL; }
 void cb_sim_fs_crash(cb_sim_fs *s)
 {
     if (!s) return;
+    if (s->crash_image) {
+        cb_sim_fs *image=s->crash_image;
+        memcpy(s,image,sizeof(*s)); free(image);
+    }
     memcpy(s->live,s->durable,sizeof(s->live)); memset(s->handles,0,sizeof(s->handles));
     ++s->generation;
     for (int i=0;i<MAX_ENTRIES;++i) if (s->nodes[i].used) {
         node *n=&s->nodes[i]; memcpy(n->data,n->durable,n->durable_size);
         n->size=n->durable_size; n->locked=0;
     }
-    s->failure=0; s->calls=0; s->fail_flush_after_effect=0;
+    s->failure=0; s->calls=0; s->fail_flush_after_effect=0; s->interrupt_at_fault=0;
 }
 void cb_sim_fs_fail_after(cb_sim_fs *s,size_t n) { if (s) { s->calls=0; s->failure=n; } }
 void cb_sim_fs_short_writes(cb_sim_fs *s,size_t n) { if (s) s->max_write=n; }
@@ -250,4 +268,5 @@ void cb_sim_fs_short_reads(cb_sim_fs *s,size_t n) { if (s) s->max_read=n; }
 void cb_sim_fs_fail_next_flush_after_effect(cb_sim_fs *s) { if (s) s->fail_flush_after_effect=1; }
 size_t cb_sim_fs_calls(const cb_sim_fs *s) { return s ? s->calls : 0; }
 int cb_sim_fs_fault_pending(const cb_sim_fs *s) { return s && s->failure != 0; }
+void cb_sim_fs_interrupt_at_fault(cb_sim_fs *s) { if (s) s->interrupt_at_fault=1; }
 

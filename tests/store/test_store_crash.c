@@ -115,6 +115,7 @@ static size_t test_run(size_t failure,int during_checkpoint)
     command.as.card_create.column_id=column; command.as.card_create.title=SLICE("Card"); command.as.card_create.description=SLICE("");
     if (during_checkpoint) { assert(cb_store_execute(store,&command,&result)==CB_OK); cb_commit_result_free(&result); }
     cb_sim_fs_fail_after(sim,failure);
+    if (failure) cb_sim_fs_interrupt_at_fault(sim);
     cb_status status=during_checkpoint?cb_store_checkpoint(store):cb_store_execute(store,&command,&result);
     size_t calls=cb_sim_fs_calls(sim);
     if (failure) assert(!cb_sim_fs_fault_pending(sim));

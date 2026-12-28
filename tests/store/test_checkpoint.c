@@ -30,6 +30,7 @@ static size_t run(size_t failure)
     cb_checkpoint_segment segments[]={{1,1}}; cb_manifest m={{0},2};
     memcpy(m.database_id,"01010101010101010101010101010101",33);
     cb_sim_fs_short_writes(sim,3); cb_sim_fs_fail_after(sim,failure);
+    if (failure) cb_sim_fs_interrupt_at_fault(sim);
     cb_checkpoint_status status=cb_checkpoint_run(fs,&m,steps,2,segments,1,2);
     size_t calls=cb_sim_fs_calls(sim);
     if (failure) assert(!cb_sim_fs_fault_pending(sim));

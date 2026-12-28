@@ -75,6 +75,17 @@ int main(void)
     assert(fs->open(fs->ctx,"b",CB_FS_READ,&h)==CB_FS_OK);
     char c=0; assert(fs->read(fs->ctx,h,&c,1,&n)==CB_FS_OK && n==0);
     cb_sim_fs_destroy(sim);
+    /* A crash at a fault boundary ignores even cleanup that synced afterward. */
+    sim=cb_sim_fs_create(); assert(sim); fs=cb_sim_fs_interface(sim);
+    cb_sim_fs_fail_after(sim,1); cb_sim_fs_interrupt_at_fault(sim);
+    assert(fs->open(fs->ctx,"c",CB_FS_CREATE_EXCLUSIVE,&h)==CB_FS_IO);
+    assert(!cb_sim_fs_fault_pending(sim));
+    assert(fs->open(fs->ctx,"c",CB_FS_CREATE_EXCLUSIVE,&h)==CB_FS_OK);
+    assert(fs->write(fs->ctx,h,"ab",2,&n)==CB_FS_OK && n==2);
+    assert(fs->flush(fs->ctx,h)==CB_FS_OK && fs->sync_dir(fs->ctx,"")==CB_FS_OK);
+    cb_sim_fs_crash(sim);
+    assert(fs->open(fs->ctx,"c",CB_FS_READ,&h)==CB_FS_NOT_FOUND);
+    cb_sim_fs_destroy(sim);
     sim=cb_sim_fs_create(); assert(sim); fs=cb_sim_fs_interface(sim);
     cb_sim_fs_short_writes(sim,3); cb_sim_fs_fail_after(sim,0);
     assert(cb_bootstrap_create(fs,random_id,NULL,&h)==CB_FS_OK);
@@ -85,3 +96,4 @@ int main(void)
     commit_crash_round(0);
     return 0;
 }
+
