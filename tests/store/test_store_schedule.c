@@ -82,7 +82,7 @@ static void run(int by_count)
 }
 static cb_fs_status (*real_unlink)(void *,const char *);
 static cb_fs_status (*real_sync_dir)(void *,const char *);
-static int fail_unlink,fail_sync;
+static int fail_unlink,fail_sync,fail_root_sync;
 static cb_fs_status injected_unlink(void *ctx,const char *path)
 {
     if (fail_unlink && !strcmp(path,"journal/000000000001.log")) {
@@ -92,8 +92,34 @@ static cb_fs_status injected_unlink(void *ctx,const char *path)
 }
 static cb_fs_status injected_sync(void *ctx,const char *path)
 {
+    if (fail_root_sync && !strcmp(path,"")) { fail_root_sync=0; return CB_FS_IO; }
     if (fail_sync && !strcmp(path,"journal")) { fail_sync=0; return CB_FS_IO; }
     return real_sync_dir(ctx,path);
+}
+static void automatic_uncertain_manifest(void)
+{
+    cb_sim_fs *sim=cb_sim_fs_create(); assert(sim); cb_fs *fs=cb_sim_fs_interface(sim);
+    context ctx={0,0,0}; cb_store_options opts={random_id,&ctx,clock_now,NULL,monotonic,&ctx}; cb_store *store=NULL;
+    assert(cb_store_create(fs,&opts,&store)==CB_OK);
+    cb_command command={0}; cb_commit_result result;
+    command.kind=CB_BOARD_CREATE; command.as.board_create.prefix=SLICE("CB");
+    command.as.board_create.name=SLICE("Board"); command.as.board_create.description=SLICE("");
+    assert(cb_store_execute(store,&command,&result)==CB_OK);
+    char board[33]; memcpy(board,result.primary_id,33); cb_commit_result_free(&result);
+    store->dirty_transactions=99;
+    cb_slice name=SLICE("Committed"); memset(&command,0,sizeof(command));
+    command.kind=CB_BOARD_UPDATE; command.board_id=board; command.as.board_update.name=&name;
+    real_sync_dir=fs->sync_dir; fs->sync_dir=injected_sync; fail_root_sync=1;
+    assert(cb_store_execute(store,&command,&result)==CB_OK && result.sequence==2 && result.maintenance_status==CB_IO_ERROR);
+    cb_commit_result_free(&result);
+    cb_query q={0}; cb_query_result got; q.kind=CB_GET_BOARD; q.id=board;
+    assert(cb_store_query(store,&q,&got)==CB_OK && got.sequence==2 && strstr(got.json,"Committed")); cb_query_result_free(&got);
+    assert(cb_store_execute(store,&command,&result)==CB_IO_ERROR);
+    assert(cb_store_close(store)==CB_IO_ERROR);
+    fs->sync_dir=real_sync_dir; cb_sim_fs_crash(sim);
+    assert(cb_store_open(fs,&opts,&store)==CB_OK);
+    assert(cb_store_query(store,&q,&got)==CB_OK && got.sequence==2 && strstr(got.json,"Committed")); cb_query_result_free(&got);
+    assert(cb_store_close(store)==CB_OK); cb_sim_fs_destroy(sim);
 }
 static void reclaim_retry(int sync_failure,int automatic)
 {
@@ -162,5 +188,5 @@ static void recovery_and_clock(void)
     assert(cb_store_maintenance_deadline(store,&present,&deadline)==CB_OK && !present);
     assert(cb_store_close(store)==CB_OK); cb_sim_fs_destroy(sim);
 }
-int main(void) { run(0); run(1); reclaim_retry(0,0); reclaim_retry(1,0); reclaim_retry(0,1); recovery_and_clock(); return 0; }
+int main(void) { run(0); run(1); reclaim_retry(0,0); reclaim_retry(1,0); reclaim_retry(0,1); recovery_and_clock(); automatic_uncertain_manifest(); return 0; }
 
