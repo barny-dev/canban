@@ -3,6 +3,7 @@
 #include "sim_fs.h"
 #include "snapshot.h"
 #include "manifest.h"
+#include "canban/journal.h"
 #include <yyjson.h>
 #ifdef NDEBUG
 #undef NDEBUG
@@ -129,7 +130,7 @@ static void reused_card_id(int checkpoint_old_card)
     assert(cb_store_checkpoint(store)==CB_IO_ERROR && checkpoint_card_written && checkpoint_failed);
     fs->replace=checkpoint_replace; fs->unlink=checkpoint_unlink;
     crash_store(sim,store); store=NULL;
-    cb_fs_handle h; size_t n; char bytes[4096]; cb_manifest manifest;
+    cb_fs_handle h; size_t n; char bytes[4096]; cb_manifest manifest={0};
     assert(fs->open(fs->ctx,"database.json",CB_FS_READ,&h)==CB_FS_OK);
     assert(fs->read(fs->ctx,h,bytes,sizeof(bytes),&n)==CB_FS_OK && cb_manifest_decode(bytes,n,&manifest)==CB_MANIFEST_OK);
     assert(manifest.checkpoint_sequence==(checkpoint_old_card?3u:2u)); assert(fs->close(fs->ctx,h)==CB_FS_OK);
@@ -191,7 +192,7 @@ static size_t deletion_checkpoint(size_t failure)
     cb_status status=cb_store_checkpoint(store); size_t calls=cb_sim_fs_calls(sim);
     if (failure) assert(!cb_sim_fs_fault_pending(sim)); else assert(status==CB_OK);
     crash_store(sim,store); store=NULL;
-    char bytes[4096],old_path[160]; cb_fs_handle h; size_t n; cb_manifest manifest;
+    char bytes[4096],old_path[160]; cb_fs_handle h; size_t n; cb_manifest manifest={0};
     assert(fs->open(fs->ctx,"database.json",CB_FS_READ,&h)==CB_FS_OK);
     assert(fs->read(fs->ctx,h,bytes,sizeof(bytes),&n)==CB_FS_OK && cb_manifest_decode(bytes,n,&manifest)==CB_MANIFEST_OK);
     assert(fs->close(fs->ctx,h)==CB_FS_OK && (manifest.checkpoint_sequence==5 || manifest.checkpoint_sequence==7));
@@ -232,34 +233,47 @@ static size_t test_run(size_t failure,int during_checkpoint,const char *expected
     yyjson_doc_free(doc); cb_commit_result_free(&result);
     memset(&command,0,sizeof(command)); command.kind=CB_CARD_CREATE; command.board_id=board;
     command.as.card_create.column_id=column; command.as.card_create.title=SLICE("Card"); command.as.card_create.description=SLICE("");
-    if (during_checkpoint) {
+    if (during_checkpoint==1) {
         /* Force rotation without requiring a 16 MiB simulated file, so the
          * checkpoint enumeration also reaches old-segment reclamation. */
         store->core->writer.size=16u*1024u*1024u;
         assert(cb_store_execute(store,&command,&result)==CB_OK && store->core->writer.segment==2);
         cb_commit_result_free(&result);
     }
+    if (during_checkpoint==2) { store->core->writer.size=16u*1024u*1024u; cb_sim_fs_short_writes(sim,16); }
     char *before=capture(store);
     cb_sim_fs_fail_after(sim,failure);
     if (failure) cb_sim_fs_interrupt_at_fault(sim);
-    cb_status status=during_checkpoint?cb_store_checkpoint(store):cb_store_execute(store,&command,&result);
+    cb_status status=during_checkpoint==1?cb_store_checkpoint(store):cb_store_execute(store,&command,&result);
     size_t calls=cb_sim_fs_calls(sim);
     if (failure) assert(!cb_sim_fs_fault_pending(sim));
     if (!failure) { assert(status==CB_OK); *baseline=capture(store); }
-    if (!during_checkpoint && status==CB_OK) { assert(result.sequence==2 && !result.no_op); cb_commit_result_free(&result); }
+    if (during_checkpoint!=1 && status==CB_OK) { assert(result.sequence==2 && !result.no_op); cb_commit_result_free(&result); }
+    if (during_checkpoint==2 && failure) assert(status==CB_OUTCOME_UNKNOWN);
     crash_store(sim,store); store=NULL;
+    if (during_checkpoint==2) {
+        cb_fs_handle h; cb_fs_status present=fs->open(fs->ctx,"journal/000000000002.log",CB_FS_READ,&h);
+        assert(present==CB_FS_OK || present==CB_FS_NOT_FOUND);
+        if (present==CB_FS_OK) {
+            unsigned char header[CB_JOURNAL_HEADER_SIZE]; size_t n; uint64_t segment,first;
+            assert(fs->read(fs->ctx,h,header,sizeof(header),&n)==CB_FS_OK && n==sizeof(header));
+            assert(cb_journal_header_decode(header,n,&segment,&first)==CB_JOURNAL_OK && segment==2 && first==2);
+            assert(fs->close(fs->ctx,h)==CB_FS_OK);
+        }
+        if (!failure) assert(present==CB_FS_OK);
+    }
     if (!failure) cb_sim_fs_short_reads(sim,17);
     assert(cb_store_open(fs,&opts,&store)==CB_OK);
-    if (during_checkpoint) assert(store->core->writer.segment==2);
+    if (during_checkpoint==1) assert(store->core->writer.segment==2);
     char *after=capture(store); const char *committed=expected?expected:*baseline;
     assert(committed && (!strcmp(after,before) || !strcmp(after,committed)));
-    if (during_checkpoint || status==CB_OK) assert(!strcmp(after,committed));
+    if (during_checkpoint==1 || status==CB_OK) assert(!strcmp(after,committed));
     unsigned long long recovered_sequence=strtoull(after,NULL,10);
     free(before); free(after);
     cb_query q={0}; cb_query_result qr; q.kind=CB_LIST_CARDS;
     assert(cb_store_query(store,&q,&qr)==CB_OK); doc=yyjson_read(qr.json,qr.length,0); assert(doc);
     size_t count=yyjson_arr_size(yyjson_doc_get_root(doc));
-    assert(count<=1 && ((during_checkpoint || status==CB_OK)?count==1:1));
+    assert(count<=1 && ((during_checkpoint==1 || status==CB_OK)?count==1:1));
     yyjson_doc_free(doc); cb_query_result_free(&qr);
     memset(&q,0,sizeof(q)); q.kind=CB_GET_BOARD; q.id=board; assert(cb_store_query(store,&q,&qr)==CB_OK);
     doc=yyjson_read(qr.json,qr.length,0); assert(doc);
@@ -290,11 +304,13 @@ int main(void)
     reused_card_id(0); reused_card_id(1);
     size_t deletion_calls=deletion_checkpoint(0);
     for (size_t i=1;i<=deletion_calls;++i) (void)deletion_checkpoint(i);
-    char *command_expected=NULL,*checkpoint_expected=NULL;
+    char *command_expected=NULL,*checkpoint_expected=NULL,*rotation_expected=NULL;
     size_t command_calls=test_run(0,0,NULL,&command_expected), checkpoint_calls=test_run(0,1,NULL,&checkpoint_expected);
+    size_t rotation_calls=test_run(0,2,NULL,&rotation_expected);
     for (size_t i=1;i<=command_calls;++i) (void)test_run(i,0,command_expected,NULL);
     for (size_t i=1;i<=checkpoint_calls;++i) (void)test_run(i,1,checkpoint_expected,NULL);
-    free(command_expected); free(checkpoint_expected);
+    for (size_t i=1;i<=rotation_calls;++i) (void)test_run(i,2,rotation_expected,NULL);
+    free(command_expected); free(checkpoint_expected); free(rotation_expected);
     return 0;
 }
 
