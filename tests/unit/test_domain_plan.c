@@ -12,6 +12,20 @@ static size_t one(const void *p) { (void)p; return 1; }
 static yyjson_val *board_at(const void *p,size_t i) { return i?NULL:yyjson_doc_get_root(((const fixture *)p)->board); }
 static yyjson_val *card_at(const void *p,size_t i) { return i?NULL:yyjson_doc_get_root(((const fixture *)p)->card); }
 #define SLICE(s) (cb_slice){s,sizeof(s)-1}
+static yyjson_doc *read_plan_image(cb_planned_change *change)
+{
+    size_t n; char *text=yyjson_mut_val_write(change->image,0,&n); assert(text);
+    yyjson_doc *doc=yyjson_read(text,n,0); free(text); assert(doc); return doc;
+}
+static void check_board_array(cb_domain_plan *p,const char *board,const char *key,const char *name,size_t count)
+{
+    assert(p && !p->no_op && p->sequence==4 && p->change_count==1);
+    cb_planned_change *change=&p->changes[0]; assert(!change->is_card && !change->is_delete && !strcmp(change->board_id,board));
+    yyjson_doc *doc=read_plan_image(change); yyjson_val *image=yyjson_doc_get_root(doc),*array=yyjson_obj_get(image,key);
+    assert(yyjson_get_uint(yyjson_obj_get(image,"revision"))==2 && yyjson_arr_size(array)==count);
+    assert(yyjson_equals_str(yyjson_obj_get(yyjson_arr_get(array,count-1),"name"),name));
+    yyjson_doc_free(doc);
+}
 static void pure_command_families(void)
 {
     const char *board="11111111111111111111111111111111", *card="22222222222222222222222222222222";
@@ -27,14 +41,27 @@ static void pure_command_families(void)
     cb_command c={0}; cb_domain_plan *p=NULL; cb_domain_needed need; uint64_t actual;
 #define CHECK_PLAN() do { assert(cb_domain_plan_command(&view,&c,&in,&need,&p,&actual)==CB_PLAN_OK); assert(p && !p->no_op && p->sequence==4); cb_domain_plan_destroy(p); p=NULL; } while (0)
     cb_slice renamed=SLICE("Renamed"); c.kind=CB_BOARD_UPDATE; c.board_id=board; c.as.board_update.name=&renamed; CHECK_PLAN();
-    memset(&c,0,sizeof(c)); c.kind=CB_COLUMN_ADD; c.board_id=board; c.as.column_add.name=SLICE("Review"); CHECK_PLAN();
+    memset(&c,0,sizeof(c)); c.kind=CB_COLUMN_ADD; c.board_id=board; c.as.column_add.name=SLICE("Review");
+    assert(cb_domain_plan_command(&view,&c,&in,&need,&p,&actual)==CB_PLAN_OK); check_board_array(p,board,"columns","Review",3); cb_domain_plan_destroy(p); p=NULL;
     memset(&c,0,sizeof(c)); c.kind=CB_COLUMN_UPDATE; c.board_id=board; c.entity_id=first_col; c.as.column_update.name=&renamed; CHECK_PLAN();
     memset(&c,0,sizeof(c)); c.kind=CB_COLUMN_MOVE; c.board_id=board; c.entity_id=second_col; c.as.column_move.anchor.before=first_col; CHECK_PLAN();
     memset(&c,0,sizeof(c)); c.kind=CB_COLUMN_DELETE; c.board_id=board; c.entity_id=second_col; CHECK_PLAN();
-    memset(&c,0,sizeof(c)); c.kind=CB_LABEL_ADD; c.board_id=board; c.as.label.name=SLICE("Other"); CHECK_PLAN();
+    memset(&c,0,sizeof(c)); c.kind=CB_LABEL_ADD; c.board_id=board; c.as.label.name=SLICE("Other");
+    assert(cb_domain_plan_command(&view,&c,&in,&need,&p,&actual)==CB_PLAN_OK); check_board_array(p,board,"labels","Other",2); cb_domain_plan_destroy(p); p=NULL;
     memset(&c,0,sizeof(c)); c.kind=CB_LABEL_UPDATE; c.board_id=board; c.entity_id=label; c.as.label.name=SLICE("Other"); CHECK_PLAN();
     memset(&c,0,sizeof(c)); c.kind=CB_LABEL_DELETE; c.board_id=board; c.entity_id=label; CHECK_PLAN();
-    memset(&c,0,sizeof(c)); c.kind=CB_CARD_CREATE; c.board_id=board; c.as.card_create.column_id=first_col; c.as.card_create.title=SLICE("Other"); c.as.card_create.description=SLICE(""); CHECK_PLAN();
+    memset(&c,0,sizeof(c)); c.kind=CB_CARD_CREATE; c.board_id=board; c.as.card_create.column_id=first_col; c.as.card_create.title=SLICE("Other"); c.as.card_create.description=SLICE("");
+    assert(cb_domain_plan_command(&view,&c,&in,&need,&p,&actual)==CB_PLAN_OK && p && p->sequence==4 && p->change_count==2);
+    for (size_t i=0;i<p->change_count;++i) {
+        cb_planned_change *change=&p->changes[i]; assert(!change->is_delete && !strcmp(change->board_id,board));
+        yyjson_doc *image_doc=read_plan_image(change); yyjson_val *image=yyjson_doc_get_root(image_doc);
+        if (change->is_card) {
+            assert(yyjson_equals_str(yyjson_obj_get(image,"title"),"Other") && yyjson_equals_str(yyjson_obj_get(image,"column_id"),first_col));
+            assert(yyjson_get_uint(yyjson_obj_get(image,"number"))==2 && yyjson_get_uint(yyjson_obj_get(image,"position"))==2048 && yyjson_get_uint(yyjson_obj_get(image,"revision"))==1);
+        } else assert(yyjson_get_uint(yyjson_obj_get(image,"revision"))==2 && yyjson_get_uint(yyjson_obj_get(image,"next_card_number"))==3);
+        yyjson_doc_free(image_doc);
+    }
+    assert(p->changes[0].is_card!=p->changes[1].is_card); cb_domain_plan_destroy(p); p=NULL;
     memset(&c,0,sizeof(c)); c.kind=CB_CARD_MOVE; c.entity_id=card; c.as.card_move.destination=second_col; CHECK_PLAN();
     memset(&c,0,sizeof(c)); c.kind=CB_CARD_DELETE; c.entity_id=card; CHECK_PLAN();
 #undef CHECK_PLAN

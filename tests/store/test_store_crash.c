@@ -19,8 +19,44 @@ static cb_fs_status clock_now(void *ctx,char out[21])
 { (void)ctx; memcpy(out,"2026-12-27T00:00:00Z",21); return CB_FS_OK; }
 static cb_fs_status monotonic(void *ctx,uint64_t *out) { *out=((test_context *)ctx)->now; return CB_FS_OK; }
 #define SLICE(s) (cb_slice){s,sizeof(s)-1}
+static cb_fs_status discard_entry(void *ctx,const char *name,cb_fs_entry_type type)
+{ (void)ctx; (void)name; (void)type; return CB_FS_OK; }
 static cb_fs_status (*checkpoint_replace)(void *,const char *,const char *);
 static cb_fs_status (*checkpoint_unlink)(void *,const char *);
+static cb_fs_status (*trace_unlink_next)(void *,const char *),(*trace_rmdir_next)(void *,const char *),(*trace_sync_next)(void *,const char *),(*trace_replace_next)(void *,const char *,const char *);
+static char trace_card[160],trace_cards_dir[96],trace_board[128],trace_board_dir[80];
+static unsigned trace_seen;
+enum { CARD_UNLINK=1u,CARD_SYNC=2u,BOARD_UNLINK=4u,CARDS_RMDIR=8u,BOARD_SYNC=16u,BOARD_RMDIR=32u,BOARDS_SYNC=64u,MANIFEST_REPLACE=128u,ROOT_SYNC=256u,JOURNAL_UNLINK=512u,JOURNAL_SYNC=1024u };
+static cb_fs_status trace_unlink(void *ctx,const char *path)
+{
+    cb_fs_status s=trace_unlink_next(ctx,path); if (s==CB_FS_OK) {
+        if (!strcmp(path,trace_card)) trace_seen|=CARD_UNLINK;
+        else if (!strcmp(path,trace_board)) trace_seen|=BOARD_UNLINK;
+        else if (!strcmp(path,"journal/000000000001.log")) trace_seen|=JOURNAL_UNLINK;
+    } return s;
+}
+static cb_fs_status trace_rmdir(void *ctx,const char *path)
+{
+    cb_fs_status s=trace_rmdir_next(ctx,path); if (s==CB_FS_OK) {
+        if (!strcmp(path,trace_cards_dir)) trace_seen|=CARDS_RMDIR;
+        else if (!strcmp(path,trace_board_dir)) trace_seen|=BOARD_RMDIR;
+    } return s;
+}
+static cb_fs_status trace_sync(void *ctx,const char *path)
+{
+    cb_fs_status s=trace_sync_next(ctx,path); if (s==CB_FS_OK) {
+        if (!strcmp(path,trace_cards_dir) && (trace_seen&CARD_UNLINK)) trace_seen|=CARD_SYNC;
+        if (!strcmp(path,trace_board_dir) && (trace_seen&CARDS_RMDIR)) trace_seen|=BOARD_SYNC;
+        if (!strcmp(path,"boards") && (trace_seen&BOARD_RMDIR)) trace_seen|=BOARDS_SYNC;
+        if (!*path && (trace_seen&MANIFEST_REPLACE)) trace_seen|=ROOT_SYNC;
+        if (!strcmp(path,"journal") && (trace_seen&JOURNAL_UNLINK)) trace_seen|=JOURNAL_SYNC;
+    } return s;
+}
+static cb_fs_status trace_replace(void *ctx,const char *from,const char *to)
+{
+    cb_fs_status s=trace_replace_next(ctx,from,to); if (s==CB_FS_OK && !strcmp(to,"database.json")) trace_seen|=MANIFEST_REPLACE;
+    return s;
+}
 static const char *checkpoint_card_path,*checkpoint_old_path;
 static int checkpoint_card_written,checkpoint_failed,checkpoint_fail_delete;
 static cb_fs_status interrupt_replace(void *ctx,const char *from,const char *to)
@@ -188,9 +224,17 @@ static size_t deletion_checkpoint(size_t failure)
     memset(&cmd,0,sizeof(cmd)); cmd.kind=CB_BOARD_DELETE; cmd.board_id=boards[0];
     assert(cb_store_execute(store,&cmd,&result)==CB_OK && result.sequence==7); cb_commit_result_free(&result);
     char *expected=capture(store);
+    (void)snprintf(trace_board_dir,sizeof(trace_board_dir),"boards/%s",boards[0]);
+    (void)snprintf(trace_cards_dir,sizeof(trace_cards_dir),"boards/%s/cards",boards[0]);
+    (void)snprintf(trace_board,sizeof(trace_board),"boards/%s/board.json",boards[0]);
+    (void)snprintf(trace_card,sizeof(trace_card),"boards/%s/cards/%s.json",boards[0],cards[0]);
+    trace_seen=0; trace_unlink_next=fs->unlink; trace_rmdir_next=fs->rmdir; trace_sync_next=fs->sync_dir; trace_replace_next=fs->replace;
+    fs->unlink=trace_unlink; fs->rmdir=trace_rmdir; fs->sync_dir=trace_sync; fs->replace=trace_replace;
     cb_sim_fs_fail_after(sim,failure); if (failure) cb_sim_fs_interrupt_at_fault(sim);
     cb_status status=cb_store_checkpoint(store); size_t calls=cb_sim_fs_calls(sim);
+    fs->unlink=trace_unlink_next; fs->rmdir=trace_rmdir_next; fs->sync_dir=trace_sync_next; fs->replace=trace_replace_next;
     if (failure) assert(!cb_sim_fs_fault_pending(sim)); else assert(status==CB_OK);
+    if (!failure) assert(trace_seen==(CARD_UNLINK|CARD_SYNC|BOARD_UNLINK|CARDS_RMDIR|BOARD_SYNC|BOARD_RMDIR|BOARDS_SYNC|MANIFEST_REPLACE|ROOT_SYNC|JOURNAL_UNLINK|JOURNAL_SYNC));
     crash_store(sim,store); store=NULL;
     char bytes[4096],old_path[160]; cb_fs_handle h; size_t n; cb_manifest manifest={0};
     assert(fs->open(fs->ctx,"database.json",CB_FS_READ,&h)==CB_FS_OK);
@@ -211,6 +255,8 @@ static size_t deletion_checkpoint(size_t failure)
         (void)snprintf(old_path,sizeof(old_path),"boards/%s/cards/%s.json",boards[0],cards[i]);
         assert(fs->open(fs->ctx,old_path,CB_FS_READ,&h)==CB_FS_NOT_FOUND);
     }
+    (void)snprintf(old_path,sizeof(old_path),"boards/%s",boards[0]);
+    assert(fs->list(fs->ctx,old_path,discard_entry,NULL)==CB_FS_NOT_FOUND);
     store->core->writer.size=16u*1024u*1024u;
     memset(&cmd,0,sizeof(cmd)); cmd.kind=CB_BOARD_CREATE; cmd.as.board_create.prefix=SLICE("CC");
     cmd.as.board_create.name=SLICE("Continuation"); cmd.as.board_create.description=SLICE("");
@@ -274,10 +320,20 @@ static size_t test_run(size_t failure,int during_checkpoint,const char *expected
     assert(cb_store_query(store,&q,&qr)==CB_OK); doc=yyjson_read(qr.json,qr.length,0); assert(doc);
     size_t count=yyjson_arr_size(yyjson_doc_get_root(doc));
     assert(count<=1 && ((during_checkpoint==1 || status==CB_OK)?count==1:1));
+    if (count) {
+        yyjson_val *card_image=yyjson_arr_get(yyjson_doc_get_root(doc),0);
+        assert(yyjson_equals_str(yyjson_obj_get(card_image,"board_id"),board));
+        assert(yyjson_equals_str(yyjson_obj_get(card_image,"column_id"),column));
+        assert(yyjson_equals_str(yyjson_obj_get(card_image,"title"),"Card"));
+        assert(yyjson_get_uint(yyjson_obj_get(card_image,"number"))==1 && yyjson_get_uint(yyjson_obj_get(card_image,"revision"))==1);
+        assert(yyjson_get_uint(yyjson_obj_get(card_image,"position"))==1024);
+        assert(yyjson_get_str(yyjson_obj_get(card_image,"created_at")) && yyjson_get_str(yyjson_obj_get(card_image,"updated_at")));
+    }
     yyjson_doc_free(doc); cb_query_result_free(&qr);
     memset(&q,0,sizeof(q)); q.kind=CB_GET_BOARD; q.id=board; assert(cb_store_query(store,&q,&qr)==CB_OK);
     doc=yyjson_read(qr.json,qr.length,0); assert(doc);
     assert(yyjson_get_uint(yyjson_obj_get(yyjson_doc_get_root(doc),"next_card_number"))==count+1);
+    assert(yyjson_get_uint(yyjson_obj_get(yyjson_doc_get_root(doc),"revision"))==count+1);
     yyjson_doc_free(doc); cb_query_result_free(&qr);
     /* A recovered store must be writable and its next card number must not
      * collide with a mutation recovered from an ambiguous outcome. */

@@ -107,6 +107,20 @@ int main(void)
     assert(fs->flush(fs->ctx,h)==CB_FS_OK && fs->sync_dir(fs->ctx,"")==CB_FS_OK);
     cb_sim_fs_crash(sim);
     assert(fs->open(fs->ctx,"c",CB_FS_READ,&h)==CB_FS_NOT_FOUND);
+    assert(fs->open(fs->ctx,"persist",CB_FS_CREATE_EXCLUSIVE,&h)==CB_FS_OK);
+    assert(fs->write(fs->ctx,h,"x",1,&n)==CB_FS_OK && n==1);
+    assert(fs->flush(fs->ctx,h)==CB_FS_OK && fs->sync_dir(fs->ctx,"")==CB_FS_OK);
+    for (size_t i=0;i<2;++i) {
+        cb_sim_fs_fail_after(sim,1); cb_sim_fs_interrupt_at_fault(sim);
+        assert(fs->open(fs->ctx,"d",CB_FS_CREATE_EXCLUSIVE,&h)==CB_FS_IO && !cb_sim_fs_fault_pending(sim));
+        assert(fs->open(fs->ctx,"d",CB_FS_CREATE_EXCLUSIVE,&h)==CB_FS_OK);
+        assert(fs->flush(fs->ctx,h)==CB_FS_OK && fs->sync_dir(fs->ctx,"")==CB_FS_OK);
+        cb_sim_fs_crash(sim);
+        assert(fs->open(fs->ctx,"d",CB_FS_READ,&h)==CB_FS_NOT_FOUND);
+        assert(fs->open(fs->ctx,"persist",CB_FS_READ,&h)==CB_FS_OK);
+        assert(fs->read(fs->ctx,h,&c,1,&n)==CB_FS_OK && n==1 && c=='x');
+        assert(fs->close(fs->ctx,h)==CB_FS_OK);
+    }
     cb_sim_fs_destroy(sim);
     sim=cb_sim_fs_create(); assert(sim); fs=cb_sim_fs_interface(sim);
     cb_sim_fs_short_writes(sim,3); cb_sim_fs_fail_after(sim,0);

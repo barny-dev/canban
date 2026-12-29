@@ -22,6 +22,9 @@ void cb_sim_fs_fail_next_write_after_effect(cb_sim_fs *sim);
 size_t cb_sim_fs_calls(const cb_sim_fs *sim);
 /* True when the configured before-effect fault has not yet fired. */
 int cb_sim_fs_fault_pending(const cb_sim_fs *sim);
+/* Test oracles for the distinct capacity and after-effect failures. */
+size_t cb_sim_fs_capacity_faults(const cb_sim_fs *sim);
+int cb_sim_fs_after_effect_pending(const cb_sim_fs *sim);
 /* Preserve the filesystem image from just before the injected failure.  The
  * next crash uses that image, discarding effects of error-path cleanup. */
 void cb_sim_fs_interrupt_at_fault(cb_sim_fs *sim);
