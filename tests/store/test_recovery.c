@@ -197,12 +197,16 @@ int main(void)
     /* A checkpoint beyond the preceding segment forbids deleting a torn header. */
     assert(fs->open(fs->ctx,"journal/000000000002.log",CB_FS_CREATE_EXCLUSIVE,&h)==CB_FS_OK);
     assert(fs->write(fs->ctx,h,"CBJ",3,&n)==CB_FS_OK && n==3);
-    assert(fs->close(fs->ctx,h)==CB_FS_OK);
+    assert(fs->flush(fs->ctx,h)==CB_FS_OK && fs->close(fs->ctx,h)==CB_FS_OK);
+    assert(fs->sync_dir(fs->ctx,"journal")==CB_FS_OK);
+    cb_sim_fs_crash(sim);
     count=0; assert(cb_recover_journal(fs,2,visit,&count,&result)==CB_READER_CORRUPT);
     assert(fs->open(fs->ctx,"journal/000000000002.log",CB_FS_READ,&h)==CB_FS_OK);
     assert(fs->read(fs->ctx,h,after,sizeof(after),&got)==CB_FS_OK && got==3 && !memcmp(after,"CBJ",3));
     assert(fs->close(fs->ctx,h)==CB_FS_OK);
     count=0; assert(cb_recover_journal(fs,1,visit,&count,&result)==CB_READER_OK && result.last_sequence==1);
+    assert(fs->open(fs->ctx,"journal/000000000002.log",CB_FS_READ,&h)==CB_FS_NOT_FOUND);
+    cb_sim_fs_crash(sim);
     assert(fs->open(fs->ctx,"journal/000000000002.log",CB_FS_READ,&h)==CB_FS_NOT_FOUND);
     /* A surviving later segment proves the absence of the intermediate one. */
     assert(fs->open(fs->ctx,"journal/000000000003.log",CB_FS_CREATE_EXCLUSIVE,&h)==CB_FS_OK);

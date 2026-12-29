@@ -203,3 +203,19 @@ remain assigned to task 4; final Stage 01 acceptance remains task 5. Verify CI
 against the final PR head before delivery. No production defects were corrected
 in task 3. Windows filesystem and durability support remain deferred as agreed.
 
+### Independent review correction round 01 — in progress
+
+The independent review of `f8a30002f2c4b302aa4a947492555df1b0e8b404`
+did not accept the task 3 coverage claim above. Findings T01–T06 are recorded
+in `/canban/prompts/canban-01-completion-03-test-coverage-fix-01.md`;
+task 3 and R06–R07 remain open until all are addressed and re-reviewed.
+
+Partial progress: `test_sim_fs` derives the append fault range from a
+successful baseline, checks that each selected fault fires and poisons the
+writer, and captures initialization and append fault images before cleanup.
+`test_recovery` checks repaired segment lengths immediately after another
+power crash, and verifies that a durably named torn highest header is removed
+durably. These tests do not by themselves close T03 or T04. T01, T02, T05,
+T06 and the other requirements of T03/T04 remain outstanding. No production
+behavior or persistence format was changed. Verify CI against the final head.
+
