@@ -19,8 +19,9 @@ static cb_fs_status clock_now(void *ctx,char out[21])
 { (void)ctx; memcpy(out,"2026-12-27T00:00:00Z",21); return CB_FS_OK; }
 static cb_fs_status monotonic(void *ctx,uint64_t *out) { *out=((test_context *)ctx)->now; return CB_FS_OK; }
 #define SLICE(s) (cb_slice){s,sizeof(s)-1}
-static cb_fs_status discard_entry(void *ctx,const char *name,cb_fs_entry_type type)
-{ (void)ctx; (void)name; (void)type; return CB_FS_OK; }
+typedef struct entry_check { const char *name; int found; } entry_check;
+static cb_fs_status find_entry(void *ctx,const char *name,cb_fs_entry_type type)
+{ (void)type; entry_check *check=ctx; if (!strcmp(check->name,name)) check->found=1; return CB_FS_OK; }
 static cb_fs_status (*checkpoint_replace)(void *,const char *,const char *);
 static cb_fs_status (*checkpoint_unlink)(void *,const char *);
 static cb_fs_status (*trace_unlink_next)(void *,const char *),(*trace_rmdir_next)(void *,const char *),(*trace_sync_next)(void *,const char *),(*trace_replace_next)(void *,const char *,const char *);
@@ -255,8 +256,7 @@ static size_t deletion_checkpoint(size_t failure)
         (void)snprintf(old_path,sizeof(old_path),"boards/%s/cards/%s.json",boards[0],cards[i]);
         assert(fs->open(fs->ctx,old_path,CB_FS_READ,&h)==CB_FS_NOT_FOUND);
     }
-    (void)snprintf(old_path,sizeof(old_path),"boards/%s",boards[0]);
-    assert(fs->list(fs->ctx,old_path,discard_entry,NULL)==CB_FS_NOT_FOUND);
+    entry_check absent={boards[0],0}; assert(fs->list(fs->ctx,"boards",find_entry,&absent)==CB_FS_OK && !absent.found);
     store->core->writer.size=16u*1024u*1024u;
     memset(&cmd,0,sizeof(cmd)); cmd.kind=CB_BOARD_CREATE; cmd.as.board_create.prefix=SLICE("CC");
     cmd.as.board_create.name=SLICE("Continuation"); cmd.as.board_create.description=SLICE("");

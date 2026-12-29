@@ -14,7 +14,14 @@
 static cb_fs_status random_id(void *ctx,unsigned char *out,size_t n)
 { (void)ctx; for (size_t i=0;i<n;++i) out[i]=(unsigned char)i; return CB_FS_OK; }
 static cb_fs_status nonlock_entry(void *ctx,const char *name,cb_fs_entry_type type)
-{ (void)type; if (strcmp(name,"database.lock")) *(int *)ctx=1; return CB_FS_OK; }
+{
+    (void)type; unsigned *mask=ctx;
+    if (!strcmp(name,"boards")) *mask|=1u;
+    else if (!strcmp(name,"journal")) *mask|=2u;
+    else if (!strcmp(name,".database.json.init.tmp")) *mask|=4u;
+    else if (strcmp(name,"database.lock")) *mask|=8u;
+    return CB_FS_OK;
+}
 static void crash_round(size_t failure,int expect_success)
 {
     cb_sim_fs *sim=cb_sim_fs_create(); assert(sim);
@@ -42,10 +49,13 @@ static void crash_round(size_t failure,int expect_success)
     if (opened==CB_FS_OK) {
         assert(cb_store_open_core(fs,&store)==CB_OPEN_OK && store); cb_store_abort(store);
     } else {
-        int nonempty=0; assert(fs->list(fs->ctx,"",nonlock_entry,&nonempty)==CB_FS_OK);
+        unsigned nonempty=0; assert(fs->list(fs->ctx,"",nonlock_entry,&nonempty)==CB_FS_OK);
         assert(cb_store_open_core(fs,&store)==CB_OPEN_CORRUPT && !store);
         cb_store_open_status created=cb_store_create_core(fs,random_id,NULL,&store);
-        if (nonempty) assert(created==CB_OPEN_EXISTS && !store);
+        if (nonempty) {
+            assert(created==CB_OPEN_EXISTS && !store);
+            unsigned after=0; assert(fs->list(fs->ctx,"",nonlock_entry,&after)==CB_FS_OK && after==nonempty);
+        }
         else { assert(created==CB_OPEN_OK && store); cb_store_abort(store); }
     }
     cb_sim_fs_destroy(sim);

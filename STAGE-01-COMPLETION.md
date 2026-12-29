@@ -203,19 +203,28 @@ remain assigned to task 4; final Stage 01 acceptance remains task 5. Verify CI
 against the final PR head before delivery. No production defects were corrected
 in task 3. Windows filesystem and durability support remain deferred as agreed.
 
-### Independent review correction round 01 — in progress
+### Independent review correction round 01
 
 The independent review of `f8a30002f2c4b302aa4a947492555df1b0e8b404`
 did not accept the task 3 coverage claim above. Findings T01–T06 are recorded
 in `/canban/prompts/canban-01-completion-03-test-coverage-fix-01.md`;
 task 3 and R06–R07 remain open until all are addressed and re-reviewed.
 
-Partial progress: `test_sim_fs` derives the append fault range from a
-successful baseline, checks that each selected fault fires and poisons the
-writer, and captures initialization and append fault images before cleanup.
-`test_recovery` checks repaired segment lengths immediately after another
-power crash, and verifies that a durably named torn highest header is removed
-durably. These tests do not by themselves close T03 or T04. T01, T02, T05,
-T06 and the other requirements of T03/T04 remain outstanding. No production
-behavior or persistence format was changed. Verify CI against the final head.
+The following regressions address the review findings; independent review and
+exact-head CI remain necessary before accepting task 3.
+
+| Finding | Targeted evidence |
+|---|---|
+| T01 | `test_store_crash:test_run` and `test_complex_crash:test_run` compare complete ordered board/card JSON with the exact sequence across fault, recovery and a subsequent acknowledged mutation. Known setup, counter, revision and card fields are checked; the complex baseline verifies effective board deletion and column relocation, and verifies a one-unit gap followed by rebalance positions, changed revisions and timestamps. Acknowledged operations require the post-state. |
+| T02 | `test_store_crash:deletion_checkpoint` checkpoints two boards, deletes a card and a board with another card, rotates, and enumerates every measured checkpoint fault. The successful baseline explicitly observes card/board unlink, directory removal/sync, manifest replacement/root sync and journal unlink/sync. Every recovered image preserves sequence 7; manifest/old-segment ordering, physical cleanup, retry and later rotation are checked. `reused_card_id` inspects the durable replacement, old manifest and old path before open and compares the full recovered image. |
+| T03 | `test_sim_fs` derives append and initialization bounds from successful runs, asserts each fault fired, captures the image before cleanup, tests open/create of interrupted roots, and repeats image capture/reset. `test_store_crash` mode 2 forces a real rotating append with short writes and enumerates its calls, checking durable segment headers and recovery/continuation. `test_ambiguous_flush` distinguishes capacity from after-effect errors and compares exact post-continuation images and sequences. |
+| T04 | `test_recovery:contiguous_chain` writes and recovers three synchronized segments with distinct valid records; removal of the final segment permits a valid prefix and subsequent append, while missing intermediate or corrupt earlier header fails closed with surviving bytes unchanged. Tail truncation and torn highest-header removal are inspected directly after a second power crash before further recovery. |
+| T05 | `test_store_api:corrupt_replay_and_version` independently validates a checksummed transaction whose valid card references a nonexistent column; store open must reject it without rewriting journal bytes, and succeeds after restoration. A persisted unsupported manifest version is similarly rejected and preserved, then restored. Existing tests retain malformed snapshot and invalid-schema cases. |
+| T06 | `test_store_api:command_boundaries` checks duplicate names and labels, foreign labels, WIP admission, reordering at capacity, lowering WIP and last-column rejection, with complete state/sequence and zero filesystem calls on rejection/no-op. `optional_fields` tests priority and due-date set/clear and invalid values with revisions and restart. `test_domain_plan` inspects representative structural and card images; existing board-delete tests check cascade tombstones. |
+
+The simulated filesystem remains bounded and does not model every possible
+partial persistence combination; real process termination is not a power-loss
+test. External deletion of a synchronized suffix is outside the crash model.
+No production behavior or persistence format changed. R05 and automatic
+reclamation scheduling remain task 4; Windows filesystem support is deferred.
 
