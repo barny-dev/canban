@@ -1,5 +1,6 @@
 #include "canban/store.h"
 #include "sim_fs.h"
+#include "../../src/store/store_internal.h"
 #include <yyjson.h>
 #ifdef NDEBUG
 #undef NDEBUG
@@ -78,4 +79,52 @@ static void run(int by_count)
     uint64_t close_sequence=result.sequence; cb_commit_result_free(&result);
     assert(cb_store_close(store)==CB_OK && frontier(fs)==close_sequence); cb_sim_fs_destroy(sim);
 }
-int main(void) { run(0); run(1); return 0; }
+static cb_fs_status (*real_unlink)(void *,const char *);
+static cb_fs_status (*real_sync_dir)(void *,const char *);
+static int fail_unlink,fail_sync;
+static cb_fs_status injected_unlink(void *ctx,const char *path)
+{
+    if (fail_unlink && !strcmp(path,"journal/000000000001.log")) {
+        fail_unlink=0; return CB_FS_IO;
+    }
+    return real_unlink(ctx,path);
+}
+static cb_fs_status injected_sync(void *ctx,const char *path)
+{
+    if (fail_sync && !strcmp(path,"journal")) { fail_sync=0; return CB_FS_IO; }
+    return real_sync_dir(ctx,path);
+}
+static void reclaim_retry(int sync_failure)
+{
+    cb_sim_fs *sim=cb_sim_fs_create(); assert(sim); cb_fs *fs=cb_sim_fs_interface(sim);
+    context ctx={0,0,0}; cb_store_options opts={random_id,&ctx,clock_now,NULL,monotonic,&ctx}; cb_store *store=NULL;
+    assert(cb_store_create(fs,&opts,&store)==CB_OK);
+    cb_command command={0}; cb_commit_result result;
+    command.kind=CB_BOARD_CREATE; command.as.board_create.prefix=SLICE("CB");
+    command.as.board_create.name=SLICE("Board"); command.as.board_create.description=SLICE("");
+    assert(cb_store_execute(store,&command,&result)==CB_OK);
+    char board[33]; memcpy(board,result.primary_id,33); cb_commit_result_free(&result);
+    store->core->writer.size=16u*1024u*1024u;
+    cb_slice name=SLICE("Next"); memset(&command,0,sizeof(command));
+    command.kind=CB_BOARD_UPDATE; command.board_id=board; command.as.board_update.name=&name;
+    assert(cb_store_execute(store,&command,&result)==CB_OK && result.sequence==2); cb_commit_result_free(&result);
+    real_unlink=fs->unlink; real_sync_dir=fs->sync_dir; fs->unlink=injected_unlink; fs->sync_dir=injected_sync;
+    fail_unlink=!sync_failure; fail_sync=sync_failure;
+    assert(cb_store_checkpoint(store)==CB_IO_ERROR && frontier(fs)==2);
+    int present; uint64_t deadline;
+    assert(cb_store_maintenance_deadline(store,&present,&deadline)==CB_OK && present && deadline==0);
+    assert(cb_store_poll(store)==CB_OK);
+    assert(cb_store_maintenance_deadline(store,&present,&deadline)==CB_OK && !present);
+    fs->unlink=real_unlink; fs->sync_dir=real_sync_dir;
+    assert(cb_store_close(store)==CB_OK);
+    cb_sim_fs_crash(sim);
+    cb_fs_handle h; assert(fs->open(fs->ctx,"journal/000000000001.log",CB_FS_READ,&h)==CB_FS_NOT_FOUND);
+    assert(fs->open(fs->ctx,"journal/000000000002.log",CB_FS_READ,&h)==CB_FS_OK);
+    assert(fs->close(fs->ctx,h)==CB_FS_OK);
+    assert(cb_store_open(fs,&opts,&store)==CB_OK);
+    cb_query q={0}; cb_query_result got; q.kind=CB_GET_BOARD; q.id=board;
+    assert(cb_store_query(store,&q,&got)==CB_OK && got.sequence==2); cb_query_result_free(&got);
+    assert(cb_store_close(store)==CB_OK); cb_sim_fs_destroy(sim);
+}
+int main(void) { run(0); run(1); reclaim_retry(0); reclaim_retry(1); return 0; }
+

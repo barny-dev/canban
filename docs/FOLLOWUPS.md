@@ -16,6 +16,10 @@
   trigger a checkpoint after 100 effective transactions. A post-commit
   maintenance failure is reported in `maintenance_status`; it does not turn
   an acknowledged commit into a failed command.
+  A reclaim-only failure leaves an immediate maintenance deadline; the owner
+  should retry with backoff on persistent errors. The durable checkpoint stays
+  valid and the retry does not rewrite snapshots. A materialization or uncertain
+  manifest failure requires closing and reopening before further writes.
 
 ## macOS CI capacity (2026-12-28)
 
@@ -37,3 +41,4 @@ migration is authorized by this note.
 
 Fly.io Sprites are another option for persistent Linux development/build
 environments, but cannot substitute for native macOS filesystem testing.
+

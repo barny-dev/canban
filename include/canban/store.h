@@ -40,10 +40,12 @@ cb_status cb_store_checkpoint(cb_store *);
 /* Call periodically from the single-threaded owner to enforce the idle deadline. */
 cb_status cb_store_poll(cb_store *);
 /* Absolute monotonic seconds in the same clock domain as options.monotonic.
- * present is zero when clean. An unknown deadline is reported as zero,
- * meaning the owner must poll immediately. */
+ * present is zero when no maintenance is needed. An unknown deadline or a
+ * pending reclamation retry is reported as zero, meaning poll immediately.
+ * Owners should back off after repeated I/O failures. */
 cb_status cb_store_maintenance_deadline(const cb_store *,int *present,uint64_t *deadline);
 cb_status cb_store_close(cb_store *);
 void cb_commit_result_free(cb_commit_result *);
 void cb_query_result_free(cb_query_result *);
 #endif
+

@@ -1,6 +1,7 @@
 #include "store_internal.h"
 #include "checkpoint.h"
 #include "snapshot_load.h"
+#include "snapshot.h"
 #include "journal_reader.h"
 #include "canban/journal.h"
 #include "validation.h"
@@ -196,6 +197,7 @@ cb_status cb_store_checkpoint(cb_store *s)
         cb_checkpoint_status cs=cb_checkpoint_run(fs,&manifest,steps.v,steps.n,segments.v,segments.n,s->core->writer.segment);
         if (cs==CB_CHECKPOINT_OK || cs==CB_CHECKPOINT_RECLAIM_FAILED) {
             s->core->manifest=manifest; s->dirty_transactions=0; s->dirty_since_valid=0;
+            s->reclaim_pending=cs==CB_CHECKPOINT_RECLAIM_FAILED;
             if (cs==CB_CHECKPOINT_RECLAIM_FAILED) result=CB_IO_ERROR;
         } else {
             if (cs==CB_CHECKPOINT_BEFORE_FRONTIER || cs==CB_CHECKPOINT_FRONTIER_UNKNOWN) s->degraded=1;
@@ -204,6 +206,30 @@ cb_status cb_store_checkpoint(cb_store *s)
     }
     if (result==CB_CORRUPT) s->degraded=1;
     free_steps(&steps); free(segments.v); free(disk.boards); free(disk.cards); return result;
+}
+/* Retry only reclamation already covered by the durable manifest. Sync even
+ * an empty listing: the previous unlink may have succeeded but its sync failed. */
+static cb_status retry_reclaim(cb_store *s)
+{
+    cb_fs *fs=s->core->fs;
+    segment_list segments={0}; segments.fs=fs; segments.active=s->core->writer.segment; segments.status=CB_OK;
+    cb_status result=CB_OK;
+    if (fs->list(fs->ctx,"journal",segment_entry,&segments)!=CB_FS_OK)
+        result=segments.status==CB_OK?CB_IO_ERROR:segments.status;
+    if (result==CB_OK) {
+        if (segments.n) qsort(segments.v,segments.n,sizeof(*segments.v),segment_cmp);
+        for (size_t i=0;i<segments.n;++i) {
+            if (segments.v[i].last_sequence>s->core->manifest.checkpoint_sequence) break;
+            char path[40];
+            (void)snprintf(path,sizeof(path),"journal/%012llu.log",(unsigned long long)segments.v[i].number);
+            if (cb_snapshot_remove(fs,"journal",path)!=CB_FS_OK) { result=CB_IO_ERROR; break; }
+        }
+        if (result==CB_OK && fs->sync_dir(fs->ctx,"journal")!=CB_FS_OK) result=CB_IO_ERROR;
+    }
+    free(segments.v);
+    if (result==CB_OK) s->reclaim_pending=0;
+    if (result==CB_CORRUPT) s->degraded=1;
+    return result;
 }
 cb_status cb_store_close(cb_store *s)
 {
@@ -221,7 +247,7 @@ cb_status cb_store_poll(cb_store *s)
     if (!s || !s->core) return CB_INVALID_ARGUMENT;
     if (s->degraded) return CB_IO_ERROR;
     if (s->core->writer.poisoned) return CB_OUTCOME_UNKNOWN;
-    if (!s->dirty_transactions) return CB_OK;
+    if (!s->dirty_transactions) return s->reclaim_pending?retry_reclaim(s):CB_OK;
     if (s->dirty_transactions>=CB_CHECKPOINT_TRANSACTION_LIMIT) return cb_store_checkpoint(s);
     uint64_t now=0;
     if (s->options.monotonic(s->options.monotonic_ctx,&now)!=CB_FS_OK) return CB_IO_ERROR;
@@ -229,17 +255,18 @@ cb_status cb_store_poll(cb_store *s)
      * moved backwards leaves the true deadline unknown. Checkpoint now. */
     if (!s->dirty_since_valid || now<s->dirty_since) return cb_store_checkpoint(s);
     if (now-s->dirty_since>=CB_CHECKPOINT_DELAY_SECONDS) return cb_store_checkpoint(s);
-    return CB_OK;
+    return s->reclaim_pending?retry_reclaim(s):CB_OK;
 }
 
 cb_status cb_store_maintenance_deadline(const cb_store *s,int *present,uint64_t *deadline)
 {
     if (!s || !s->core || !present || !deadline) return CB_INVALID_ARGUMENT;
-    *present=s->dirty_transactions!=0;
+    *present=s->dirty_transactions!=0 || s->reclaim_pending;
     *deadline=0;
-    if (*present && s->dirty_since_valid && s->dirty_transactions<CB_CHECKPOINT_TRANSACTION_LIMIT) {
+    if (*present && !s->reclaim_pending && s->dirty_since_valid && s->dirty_transactions<CB_CHECKPOINT_TRANSACTION_LIMIT) {
         *deadline=s->dirty_since>UINT64_MAX-CB_CHECKPOINT_DELAY_SECONDS
             ? UINT64_MAX : s->dirty_since+CB_CHECKPOINT_DELAY_SECONDS;
     }
     return CB_OK;
 }
+

@@ -260,3 +260,13 @@ partial-persistence combinations. Automatic reclamation scheduling remains task
 ### Independent review round 02 — accepted
 
 Task 3 passed independent round-02 review at `f4780e849078350e13ffc8a20ef841f4e15bb6bf`. Findings T01–T06 and R06–R07 are accepted. All five CI jobs passed in [run 52540699350](https://github.com/barny-dev/canban/actions/runs/52540699350). Task 4 may proceed; Stage 01 final acceptance remains outstanding.
+
+## 4/5 — Checkpoint scheduling (in progress)
+
+Reclaim-only failure now schedules an immediate retry, including when an unlink
+was visible but its directory sync failed. Retry only removes segments covered
+by the durable manifest, retains the active segment, and leaves later dirty work
+scheduled independently. The test suite includes idle retries after both unlink
+and directory-sync failures. Further checkpoint contract tests, review of failure
+semantics, and exact-head CI validation remain required before task 4 is complete.
+
