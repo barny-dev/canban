@@ -111,7 +111,7 @@ static void optional_fields(void)
     assert(yyjson_equals_str(yyjson_obj_get(image,"priority"),"high") && yyjson_equals_str(yyjson_obj_get(image,"due_date"),"2028-02-29"));
     yyjson_doc_free(doc); cb_commit_result_free(&result);
     cmd.expected.value=3; cb_sim_fs_fail_after(sim,0);
-    assert(cb_store_execute(store,&cmd,&result)==CB_OK && result.no_op && result.sequence==4 && cb_sim_fs_calls(sim)==0);
+    assert(cb_store_execute(store,&cmd,&result)==CB_OK && result.no_op && result.sequence==4 && result.actual_revision==3 && cb_sim_fs_calls(sim)==0);
     cb_commit_result_free(&result);
     cmd.expected.value=2;
     assert(cb_store_execute(store,&cmd,&result)==CB_CONFLICT && result.actual_revision==3 && cb_sim_fs_calls(sim)==0);
@@ -267,7 +267,7 @@ static void command_boundaries(void)
     assert(yyjson_get_uint(yyjson_obj_get(card,"revision"))==3 && yyjson_get_uint(yyjson_obj_get(card,"position"))==512);
     assert(yyjson_equals_str(yyjson_obj_get(card,"column_id"),cols[0][1])); yyjson_doc_free(d); cb_commit_result_free(&result);
     cmd.expected.value=3; char *before=whole_state(store); cb_sim_fs_fail_after(sim,0);
-    assert(cb_store_execute(store,&cmd,&result)==CB_OK && result.no_op && result.sequence==seq && cb_sim_fs_calls(sim)==0);
+    assert(cb_store_execute(store,&cmd,&result)==CB_OK && result.no_op && result.sequence==seq && result.actual_revision==3 && cb_sim_fs_calls(sim)==0);
     cb_commit_result_free(&result); char *after=whole_state(store); assert(!strcmp(before,after)); free(before); free(after);
     cmd.expected.value=2; rejected_unchanged(store,sim,&cmd,CB_CONFLICT);
     memset(&cmd,0,sizeof(cmd)); cmd.kind=CB_COLUMN_UPDATE; cmd.board_id=boards[0]; cmd.entity_id=cols[0][1];
