@@ -92,6 +92,8 @@ static void optional_fields(void)
     cmd.as.card_create.column_id=column; cmd.as.card_create.title=SLICE("Card");
     cmd.as.card_create.description=SLICE(""); cmd.as.card_create.assignee=&alice;
     assert(cb_store_execute(store,&cmd,&result)==CB_OK); char card[33]; memcpy(card,result.primary_id,33); cb_commit_result_free(&result);
+    cb_query board_query={0}; cb_query_result original_board,actual_board; board_query.kind=CB_GET_BOARD; board_query.id=board;
+    assert(cb_store_query(store,&board_query,&original_board)==CB_OK && original_board.sequence==2);
     memset(&cmd,0,sizeof(cmd)); cmd.kind=CB_CARD_UPDATE; cmd.entity_id=card; cmd.expected=(cb_expected_revision){1,1};
     char *before=whole_state(store); cb_sim_fs_fail_after(sim,0);
     assert(cb_store_execute(store,&cmd,&result)==CB_OK && result.no_op && result.sequence==2 && result.actual_revision==1 && cb_sim_fs_calls(sim)==0);
@@ -115,6 +117,8 @@ static void optional_fields(void)
     char *set_image=whole_state(store);
     cb_sim_fs_crash(sim); cb_store_abort(store->core); free(store); store=NULL;
     assert(cb_store_open(fs,&opts,&store)==CB_OK); after=whole_state(store); assert(!strcmp(set_image,after)); free(set_image); free(after);
+    assert(cb_store_query(store,&board_query,&actual_board)==CB_OK && actual_board.sequence==4);
+    assert(actual_board.length==original_board.length && !memcmp(actual_board.json,original_board.json,actual_board.length)); cb_query_result_free(&actual_board);
     cb_query q={0}; cb_query_result qr; q.kind=CB_GET_CARD; q.id=card;
     assert(cb_store_query(store,&q,&qr)==CB_OK && qr.sequence==4);
     doc=yyjson_read(qr.json,qr.length,0); assert(doc); image=yyjson_doc_get_root(doc);
@@ -133,6 +137,8 @@ static void optional_fields(void)
     yyjson_doc_free(doc); cb_commit_result_free(&result);
     char *clear_image=whole_state(store); cb_sim_fs_crash(sim); cb_store_abort(store->core); free(store); store=NULL;
     assert(cb_store_open(fs,&opts,&store)==CB_OK); after=whole_state(store); assert(!strcmp(clear_image,after)); free(clear_image); free(after);
+    assert(cb_store_query(store,&board_query,&actual_board)==CB_OK && actual_board.sequence==5);
+    assert(actual_board.length==original_board.length && !memcmp(actual_board.json,original_board.json,actual_board.length)); cb_query_result_free(&actual_board); cb_query_result_free(&original_board);
     q.kind=CB_GET_CARD; q.id=card;
     assert(cb_store_query(store,&q,&qr)==CB_OK && qr.sequence==5);
     doc=yyjson_read(qr.json,qr.length,0); assert(doc);
