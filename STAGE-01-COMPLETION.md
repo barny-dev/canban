@@ -255,3 +255,8 @@ and require independent re-review and exact-head CI before task 3 is accepted.
 These tests retain the simulator's bounded crash model and do not enumerate all
 partial-persistence combinations. Automatic reclamation scheduling remains task
 4; Windows filesystem support remains deferred. No production changes were made.
+
+
+### Independent review round 02 — accepted
+
+Task 3 passed independent round-02 review at `f4780e849078350e13ffc8a20ef841f4e15bb6bf`. Findings T01–T06 and R06–R07 are accepted. All five CI jobs passed in [run 52540699350](https://github.com/barny-dev/canban/actions/runs/52540699350). Task 4 may proceed; Stage 01 final acceptance remains outstanding.
