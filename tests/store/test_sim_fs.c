@@ -4,6 +4,7 @@
 #include "canban/journal.h"
 #include "journal_writer.h"
 #include "journal_reader.h"
+#include "store_open.h"
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -12,6 +13,8 @@
 #include <string.h>
 static cb_fs_status random_id(void *ctx,unsigned char *out,size_t n)
 { (void)ctx; for (size_t i=0;i<n;++i) out[i]=(unsigned char)i; return CB_FS_OK; }
+static cb_fs_status nonlock_entry(void *ctx,const char *name,cb_fs_entry_type type)
+{ (void)type; if (strcmp(name,"database.lock")) *(int *)ctx=1; return CB_FS_OK; }
 static void crash_round(size_t failure,int expect_success)
 {
     cb_sim_fs *sim=cb_sim_fs_create(); assert(sim);
@@ -35,6 +38,16 @@ static void crash_round(size_t failure,int expect_success)
         assert(fs->close(fs->ctx,h)==CB_FS_OK);
     } else assert(opened==CB_FS_NOT_FOUND);
     if (expect_success) assert(opened==CB_FS_OK);
+    cb_store_core *store=NULL;
+    if (opened==CB_FS_OK) {
+        assert(cb_store_open_core(fs,&store)==CB_OPEN_OK && store); cb_store_abort(store);
+    } else {
+        int nonempty=0; assert(fs->list(fs->ctx,"",nonlock_entry,&nonempty)==CB_FS_OK);
+        assert(cb_store_open_core(fs,&store)==CB_OPEN_CORRUPT && !store);
+        cb_store_open_status created=cb_store_create_core(fs,random_id,NULL,&store);
+        if (nonempty) assert(created==CB_OPEN_EXISTS && !store);
+        else { assert(created==CB_OPEN_OK && store); cb_store_abort(store); }
+    }
     cb_sim_fs_destroy(sim);
 }
 static cb_reader_status count_visit(void *ctx,uint64_t sequence,const void *payload,size_t size)

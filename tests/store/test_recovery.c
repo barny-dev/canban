@@ -129,7 +129,7 @@ static void contiguous_chain(int scenario)
     chain_visitor v={0}; const char *names[]={"First","Other","Third"};
     assert(strlen(valid_payload)<sizeof(v.payloads[0]));
     for (size_t i=0;i<3;++i) {
-        strcpy(v.payloads[i],valid_payload); char *name=strstr(v.payloads[i],"Board"); assert(name); memcpy(name,names[i],5);
+        memcpy(v.payloads[i],valid_payload,strlen(valid_payload)+1); char *name=strstr(v.payloads[i],"Board"); assert(name); memcpy(name,names[i],5);
     }
     assert(cb_bootstrap_create(fs,random_id,NULL,&lock)==CB_FS_OK);
     for (unsigned i=1;i<=3;++i) {
