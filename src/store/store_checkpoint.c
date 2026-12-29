@@ -197,8 +197,9 @@ cb_status cb_store_checkpoint(cb_store *s)
         cb_checkpoint_status cs=cb_checkpoint_run(fs,&manifest,steps.v,steps.n,segments.v,segments.n,s->core->writer.segment);
         if (cs==CB_CHECKPOINT_OK || cs==CB_CHECKPOINT_RECLAIM_FAILED) {
             s->core->manifest=manifest; s->dirty_transactions=0; s->dirty_since_valid=0;
-            s->reclaim_pending=cs==CB_CHECKPOINT_RECLAIM_FAILED;
-            if (cs==CB_CHECKPOINT_RECLAIM_FAILED) result=CB_IO_ERROR;
+            if (cs==CB_CHECKPOINT_RECLAIM_FAILED) s->reclaim_pending=1;
+            else if (s->reclaim_pending && fs->sync_dir(fs->ctx,"journal")==CB_FS_OK) s->reclaim_pending=0;
+            if (s->reclaim_pending) result=CB_IO_ERROR;
         } else {
             if (cs==CB_CHECKPOINT_BEFORE_FRONTIER || cs==CB_CHECKPOINT_FRONTIER_UNKNOWN) s->degraded=1;
             result=cs==CB_CHECKPOINT_INVALID?CB_INTERNAL:CB_IO_ERROR;

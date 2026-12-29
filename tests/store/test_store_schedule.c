@@ -148,6 +148,11 @@ static void reclaim_retry(int sync_failure,int automatic)
     assert(frontier(fs)==expected);
     int present; uint64_t deadline;
     assert(cb_store_maintenance_deadline(store,&present,&deadline)==CB_OK && present && deadline==0);
+    if (sync_failure) {
+        fail_sync=1;
+        assert(cb_store_checkpoint(store)==CB_IO_ERROR);
+        assert(cb_store_maintenance_deadline(store,&present,&deadline)==CB_OK && present && deadline==0);
+    }
     assert(cb_store_poll(store)==CB_OK);
     assert(cb_store_maintenance_deadline(store,&present,&deadline)==CB_OK && !present);
     fs->unlink=real_unlink; fs->sync_dir=real_sync_dir;
