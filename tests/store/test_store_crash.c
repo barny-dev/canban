@@ -2,6 +2,7 @@
 #include "store_internal.h"
 #include "sim_fs.h"
 #include "snapshot.h"
+#include "manifest.h"
 #include <yyjson.h>
 #ifdef NDEBUG
 #undef NDEBUG
@@ -39,6 +40,17 @@ static cb_fs_status interrupt_unlink(void *ctx,const char *path)
 }
 static void crash_store(cb_sim_fs *sim,cb_store *s)
 { cb_sim_fs_crash(sim); cb_store_abort(s->core); free(s); }
+static char *capture(cb_store *s)
+{
+    cb_query q={0}; cb_query_result boards,cards; q.kind=CB_LIST_BOARDS;
+    assert(cb_store_query(s,&q,&boards)==CB_OK); q.kind=CB_LIST_CARDS;
+    assert(cb_store_query(s,&q,&cards)==CB_OK && cards.sequence==boards.sequence);
+    char seq[32]; int k=snprintf(seq,sizeof(seq),"%llu\n",(unsigned long long)boards.sequence); assert(k>0 && (size_t)k<sizeof(seq));
+    size_t n=(size_t)k+boards.length+cards.length+2; char *out=malloc(n); assert(out);
+    memcpy(out,seq,(size_t)k); memcpy(out+k,boards.json,boards.length); out[k+boards.length]='\n';
+    memcpy(out+k+boards.length+1,cards.json,cards.length); out[n-1]=0;
+    cb_query_result_free(&boards); cb_query_result_free(&cards); return out;
+}
 static void repeated_materialization(void)
 {
     cb_sim_fs *sim=cb_sim_fs_create(); assert(sim); cb_fs *fs=cb_sim_fs_interface(sim);
@@ -102,6 +114,8 @@ static void reused_card_id(int checkpoint_old_card)
     memset(&command,0,sizeof(command)); command.kind=CB_CARD_CREATE; command.board_id=boards[1];
     command.as.card_create.column_id=columns[1]; command.as.card_create.title=SLICE("Reused"); command.as.card_create.description=SLICE("");
     assert(cb_store_execute(store,&command,&result)==CB_OK && !strcmp(result.primary_id,card) && result.sequence==5);
+    yyjson_doc *replacement=yyjson_read(result.primary_json,result.primary_length,0); assert(replacement);
+    char *expected=capture(store);
     char dir[96],tmp[160],path[160],old_path[160];
     (void)snprintf(dir,sizeof(dir),"boards/%s/cards",boards[1]);
     (void)snprintf(tmp,sizeof(tmp),"%s/.canban-tmp-00000000000000000000000000000001",dir);
@@ -115,14 +129,26 @@ static void reused_card_id(int checkpoint_old_card)
     assert(cb_store_checkpoint(store)==CB_IO_ERROR && checkpoint_card_written && checkpoint_failed);
     fs->replace=checkpoint_replace; fs->unlink=checkpoint_unlink;
     crash_store(sim,store); store=NULL;
+    cb_fs_handle h; size_t n; char bytes[4096]; cb_manifest manifest;
+    assert(fs->open(fs->ctx,"database.json",CB_FS_READ,&h)==CB_FS_OK);
+    assert(fs->read(fs->ctx,h,bytes,sizeof(bytes),&n)==CB_FS_OK && cb_manifest_decode(bytes,n,&manifest)==CB_MANIFEST_OK);
+    assert(manifest.checkpoint_sequence==(checkpoint_old_card?3u:2u)); assert(fs->close(fs->ctx,h)==CB_FS_OK);
+    assert(fs->open(fs->ctx,path,CB_FS_READ,&h)==CB_FS_OK);
+    assert(fs->read(fs->ctx,h,bytes,sizeof(bytes),&n)==CB_FS_OK); assert(fs->close(fs->ctx,h)==CB_FS_OK);
+    yyjson_doc *disk=yyjson_read(bytes,n,0); assert(disk && yyjson_equals(yyjson_doc_get_root(disk),yyjson_doc_get_root(replacement)));
+    yyjson_doc_free(disk); yyjson_doc_free(replacement);
+    cb_fs_status old_present=fs->open(fs->ctx,old_path,CB_FS_READ,&h);
+    assert(old_present==(checkpoint_old_card?CB_FS_OK:CB_FS_NOT_FOUND));
+    if (old_present==CB_FS_OK) assert(fs->close(fs->ctx,h)==CB_FS_OK);
     assert(cb_store_open(fs,&opts,&store)==CB_OK);
+    char *recovered=capture(store); assert(!strcmp(recovered,expected)); free(recovered); free(expected);
     cb_query q={0}; cb_query_result qr; q.kind=CB_GET_CARD; q.id=card;
     assert(cb_store_query(store,&q,&qr)==CB_OK && qr.sequence==5);
     yyjson_doc *doc=yyjson_read(qr.json,qr.length,0); assert(doc);
     assert(!strcmp(yyjson_get_str(yyjson_obj_get(yyjson_doc_get_root(doc),"board_id")),boards[1]));
     yyjson_doc_free(doc); cb_query_result_free(&qr);
     assert(cb_store_checkpoint(store)==CB_OK); assert(cb_store_close(store)==CB_OK);
-    cb_fs_handle h; assert(fs->open(fs->ctx,old_path,CB_FS_READ,&h)==CB_FS_NOT_FOUND);
+    assert(fs->open(fs->ctx,old_path,CB_FS_READ,&h)==CB_FS_NOT_FOUND);
     assert(cb_store_open(fs,&opts,&store)==CB_OK); assert(cb_store_query(store,&q,&qr)==CB_OK && qr.sequence==5);
     cb_query_result_free(&qr); assert(cb_store_close(store)==CB_OK); store=NULL;
     /* If both cards remain after replay, committed logical uniqueness wins. */
@@ -134,7 +160,65 @@ static void reused_card_id(int checkpoint_old_card)
     assert(cb_store_open(fs,&opts,&store)==CB_OK); assert(cb_store_close(store)==CB_OK);
     cb_sim_fs_destroy(sim);
 }
-static size_t test_run(size_t failure,int during_checkpoint)
+static size_t deletion_checkpoint(size_t failure)
+{
+    cb_sim_fs *sim=cb_sim_fs_create(); assert(sim); cb_fs *fs=cb_sim_fs_interface(sim);
+    test_context ctx={0,0}; cb_store_options opts={random_id,&ctx,clock_now,NULL,monotonic,&ctx}; cb_store *store=NULL;
+    assert(cb_store_create(fs,&opts,&store)==CB_OK);
+    char boards[2][33],cols[2][33],cards[3][33]; cb_command cmd={0}; cb_commit_result result;
+    for (size_t i=0;i<2;++i) {
+        memset(&cmd,0,sizeof(cmd)); cmd.kind=CB_BOARD_CREATE;
+        cmd.as.board_create.prefix=i?SLICE("BB"):SLICE("AA"); cmd.as.board_create.name=SLICE("Board"); cmd.as.board_create.description=SLICE("");
+        assert(cb_store_execute(store,&cmd,&result)==CB_OK); memcpy(boards[i],result.primary_id,33);
+        yyjson_doc *d=yyjson_read(result.primary_json,result.primary_length,0); assert(d);
+        yyjson_val *array=yyjson_obj_get(yyjson_doc_get_root(d),"columns");
+        memcpy(cols[i],yyjson_get_str(yyjson_obj_get(yyjson_arr_get(array,0),"id")),33);
+        yyjson_doc_free(d); cb_commit_result_free(&result);
+        for (size_t j=0;j<(i?1u:2u);++j) {
+            memset(&cmd,0,sizeof(cmd)); cmd.kind=CB_CARD_CREATE; cmd.board_id=boards[i];
+            cmd.as.card_create.column_id=cols[i]; cmd.as.card_create.title=i?SLICE("Survivor"):SLICE("Deleted"); cmd.as.card_create.description=SLICE("");
+            assert(cb_store_execute(store,&cmd,&result)==CB_OK); memcpy(cards[i?2:j],result.primary_id,33); cb_commit_result_free(&result);
+        }
+    }
+    assert(store->core->writer.sequence==5); assert(cb_store_checkpoint(store)==CB_OK);
+    store->core->writer.size=16u*1024u*1024u;
+    memset(&cmd,0,sizeof(cmd)); cmd.kind=CB_CARD_DELETE; cmd.entity_id=cards[0];
+    assert(cb_store_execute(store,&cmd,&result)==CB_OK && result.sequence==6 && store->core->writer.segment==2); cb_commit_result_free(&result);
+    memset(&cmd,0,sizeof(cmd)); cmd.kind=CB_BOARD_DELETE; cmd.board_id=boards[0];
+    assert(cb_store_execute(store,&cmd,&result)==CB_OK && result.sequence==7); cb_commit_result_free(&result);
+    char *expected=capture(store);
+    cb_sim_fs_fail_after(sim,failure); if (failure) cb_sim_fs_interrupt_at_fault(sim);
+    cb_status status=cb_store_checkpoint(store); size_t calls=cb_sim_fs_calls(sim);
+    if (failure) assert(!cb_sim_fs_fault_pending(sim)); else assert(status==CB_OK);
+    crash_store(sim,store); store=NULL;
+    char bytes[4096],old_path[160]; cb_fs_handle h; size_t n; cb_manifest manifest;
+    assert(fs->open(fs->ctx,"database.json",CB_FS_READ,&h)==CB_FS_OK);
+    assert(fs->read(fs->ctx,h,bytes,sizeof(bytes),&n)==CB_FS_OK && cb_manifest_decode(bytes,n,&manifest)==CB_MANIFEST_OK);
+    assert(fs->close(fs->ctx,h)==CB_FS_OK && (manifest.checkpoint_sequence==5 || manifest.checkpoint_sequence==7));
+    cb_fs_status old=fs->open(fs->ctx,"journal/000000000001.log",CB_FS_READ,&h);
+    assert(old==CB_FS_OK || old==CB_FS_NOT_FOUND); if (old==CB_FS_OK) assert(fs->close(fs->ctx,h)==CB_FS_OK);
+    if (manifest.checkpoint_sequence==5) assert(old==CB_FS_OK);
+    if (!failure) assert(manifest.checkpoint_sequence==7 && old==CB_FS_NOT_FOUND);
+    assert(fs->open(fs->ctx,"journal/000000000002.log",CB_FS_READ,&h)==CB_FS_OK && fs->close(fs->ctx,h)==CB_FS_OK);
+    assert(cb_store_open(fs,&opts,&store)==CB_OK); char *actual=capture(store); assert(!strcmp(actual,expected)); free(actual); free(expected);
+    assert(cb_store_checkpoint(store)==CB_OK); crash_store(sim,store); store=NULL;
+    assert(cb_store_open(fs,&opts,&store)==CB_OK);
+    assert(fs->open(fs->ctx,"journal/000000000001.log",CB_FS_READ,&h)==CB_FS_NOT_FOUND);
+    (void)snprintf(old_path,sizeof(old_path),"boards/%s/board.json",boards[0]);
+    assert(fs->open(fs->ctx,old_path,CB_FS_READ,&h)==CB_FS_NOT_FOUND);
+    for (size_t i=0;i<2;++i) {
+        (void)snprintf(old_path,sizeof(old_path),"boards/%s/cards/%s.json",boards[0],cards[i]);
+        assert(fs->open(fs->ctx,old_path,CB_FS_READ,&h)==CB_FS_NOT_FOUND);
+    }
+    store->core->writer.size=16u*1024u*1024u;
+    memset(&cmd,0,sizeof(cmd)); cmd.kind=CB_BOARD_CREATE; cmd.as.board_create.prefix=SLICE("CC");
+    cmd.as.board_create.name=SLICE("Continuation"); cmd.as.board_create.description=SLICE("");
+    assert(cb_store_execute(store,&cmd,&result)==CB_OK && result.sequence==8 && store->core->writer.segment==3);
+    cb_commit_result_free(&result); char *continued=capture(store); crash_store(sim,store); store=NULL;
+    assert(cb_store_open(fs,&opts,&store)==CB_OK); actual=capture(store); assert(!strcmp(actual,continued));
+    free(actual); free(continued); assert(cb_store_close(store)==CB_OK); cb_sim_fs_destroy(sim); return calls;
+}
+static size_t test_run(size_t failure,int during_checkpoint,const char *expected,char **baseline)
 {
     cb_sim_fs *sim=cb_sim_fs_create(); assert(sim); cb_fs *fs=cb_sim_fs_interface(sim);
     test_context ctx={0,0}; cb_store_options opts={random_id,&ctx,clock_now,NULL,monotonic,&ctx}; cb_store *store=NULL;
@@ -155,17 +239,23 @@ static size_t test_run(size_t failure,int during_checkpoint)
         assert(cb_store_execute(store,&command,&result)==CB_OK && store->core->writer.segment==2);
         cb_commit_result_free(&result);
     }
+    char *before=capture(store);
     cb_sim_fs_fail_after(sim,failure);
     if (failure) cb_sim_fs_interrupt_at_fault(sim);
     cb_status status=during_checkpoint?cb_store_checkpoint(store):cb_store_execute(store,&command,&result);
     size_t calls=cb_sim_fs_calls(sim);
     if (failure) assert(!cb_sim_fs_fault_pending(sim));
-    if (!during_checkpoint && status==CB_OK) cb_commit_result_free(&result);
-    if (!failure) assert(status==CB_OK);
+    if (!failure) { assert(status==CB_OK); *baseline=capture(store); }
+    if (!during_checkpoint && status==CB_OK) { assert(result.sequence==2 && !result.no_op); cb_commit_result_free(&result); }
     crash_store(sim,store); store=NULL;
     if (!failure) cb_sim_fs_short_reads(sim,17);
     assert(cb_store_open(fs,&opts,&store)==CB_OK);
     if (during_checkpoint) assert(store->core->writer.segment==2);
+    char *after=capture(store); const char *committed=expected?expected:*baseline;
+    assert(committed && (!strcmp(after,before) || !strcmp(after,committed)));
+    if (during_checkpoint || status==CB_OK) assert(!strcmp(after,committed));
+    unsigned long long recovered_sequence=strtoull(after,NULL,10);
+    free(before); free(after);
     cb_query q={0}; cb_query_result qr; q.kind=CB_LIST_CARDS;
     assert(cb_store_query(store,&q,&qr)==CB_OK); doc=yyjson_read(qr.json,qr.length,0); assert(doc);
     size_t count=yyjson_arr_size(yyjson_doc_get_root(doc));
@@ -180,12 +270,14 @@ static size_t test_run(size_t failure,int during_checkpoint)
     memset(&command,0,sizeof(command)); command.kind=CB_CARD_CREATE; command.board_id=board;
     command.as.card_create.column_id=column; command.as.card_create.title=SLICE("After restart");
     command.as.card_create.description=SLICE("");
-    assert(cb_store_execute(store,&command,&result)==CB_OK);
+    assert(cb_store_execute(store,&command,&result)==CB_OK && !result.no_op && result.sequence==recovered_sequence+1);
     doc=yyjson_read(result.primary_json,result.primary_length,0); assert(doc);
     assert(yyjson_get_uint(yyjson_obj_get(yyjson_doc_get_root(doc),"number"))==count+1);
     yyjson_doc_free(doc); cb_commit_result_free(&result);
+    char *continued=capture(store);
     crash_store(sim,store); store=NULL;
     assert(cb_store_open(fs,&opts,&store)==CB_OK);
+    after=capture(store); assert(!strcmp(after,continued)); free(after); free(continued);
     memset(&q,0,sizeof(q)); q.kind=CB_LIST_CARDS;
     assert(cb_store_query(store,&q,&qr)==CB_OK); doc=yyjson_read(qr.json,qr.length,0); assert(doc);
     assert(yyjson_arr_size(yyjson_doc_get_root(doc))==count+1);
@@ -196,9 +288,13 @@ int main(void)
 {
     repeated_materialization();
     reused_card_id(0); reused_card_id(1);
-    size_t command_calls=test_run(0,0), checkpoint_calls=test_run(0,1);
-    for (size_t i=1;i<=command_calls;++i) (void)test_run(i,0);
-    for (size_t i=1;i<=checkpoint_calls;++i) (void)test_run(i,1);
+    size_t deletion_calls=deletion_checkpoint(0);
+    for (size_t i=1;i<=deletion_calls;++i) (void)deletion_checkpoint(i);
+    char *command_expected=NULL,*checkpoint_expected=NULL;
+    size_t command_calls=test_run(0,0,NULL,&command_expected), checkpoint_calls=test_run(0,1,NULL,&checkpoint_expected);
+    for (size_t i=1;i<=command_calls;++i) (void)test_run(i,0,command_expected,NULL);
+    for (size_t i=1;i<=checkpoint_calls;++i) (void)test_run(i,1,checkpoint_expected,NULL);
+    free(command_expected); free(checkpoint_expected);
     return 0;
 }
 
