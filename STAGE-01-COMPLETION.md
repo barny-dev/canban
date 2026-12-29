@@ -228,3 +228,30 @@ test. External deletion of a synchronized suffix is outside the crash model.
 No production behavior or persistence format changed. R05 and automatic
 reclamation scheduling remain task 4; Windows filesystem support is deferred.
 
+
+### Independent review correction round 02
+
+The second review found the remaining T02, T03 and T06 oracle gaps; T01,
+T04 and T05 remain accepted. The changes below are targeted regression tests
+and require independent re-review and exact-head CI before task 3 is accepted.
+
+- T02: The deletion checkpoint fixture checks the known surviving board and
+  card and preserves their pre-delete images. Across every checkpoint fault it
+  retains the sequence-7 full-state image, retries, power-crashes, checks the
+  durable manifest, both journal segment paths and deleted/surviving paths before
+  reopening, and compares the same image again. Both reused-ID cases retain
+  their sequence-5 image and check board counters, card identity, retry and
+  cleanup across another power crash.
+- T03: Each rotating-append failure checks writer poison, a second public
+  mutation returning outcome unknown without filesystem activity, unchanged
+  full state and no simulator capacity failure. The successful baseline checks
+  the writer is unpoisoned. A directory-sync trace determines whether the new
+  durable segment must exist at the crash boundary.
+- T06: Optional-field invalid and no-op operations compare complete state and
+  sequence without filesystem activity. Set and clear results are each checked
+  after a journal-only power crash/reopen against the full pre-crash image and
+  explicit values and revisions.
+
+These tests retain the simulator's bounded crash model and do not enumerate all
+partial-persistence combinations. Automatic reclamation scheduling remains task
+4; Windows filesystem support remains deferred. No production changes were made.
