@@ -15,6 +15,14 @@ static cb_reader_status visit(void *ctx,uint64_t seq,const void *payload,size_t 
 { unsigned *count=ctx; ++*count; assert(seq==*count && n==strlen(valid_payload) && !memcmp(payload,valid_payload,n)); return CB_READER_OK; }
 static cb_reader_status visit_second(void *ctx,uint64_t seq,const void *payload,size_t n)
 { unsigned *count=ctx; ++*count; assert(seq==2 && n==strlen(valid_payload) && !memcmp(payload,valid_payload,n)); return CB_READER_OK; }
+static void assert_durable_size(cb_fs *fs,const char *path,size_t expected)
+{
+    cb_fs_handle h; unsigned char bytes[4096]; size_t n;
+    assert(expected<sizeof(bytes));
+    assert(fs->open(fs->ctx,path,CB_FS_READ,&h)==CB_FS_OK);
+    assert(fs->read(fs->ctx,h,bytes,sizeof(bytes),&n)==CB_FS_OK && n==expected);
+    assert(fs->close(fs->ctx,h)==CB_FS_OK);
+}
 static void sequence_case(uint64_t second,int valid)
 {
     cb_sim_fs *sim=cb_sim_fs_create(); assert(sim); cb_fs *fs=cb_sim_fs_interface(sim);
@@ -68,6 +76,9 @@ static void torn_resume(void)
     assert(fs->close(fs->ctx,h)==CB_FS_OK);
     cb_recovery_result result; unsigned count=0;
     assert(cb_recover_journal(fs,0,visit,&count,&result)==CB_READER_OK && count==1 && result.last_sequence==1);
+    size_t repaired_size=(size_t)result.active_size;
+    cb_sim_fs_crash(sim);
+    assert_durable_size(fs,"journal/000000000001.log",repaired_size);
     assert(fs->open(fs->ctx,"journal/000000000001.log",CB_FS_READ_WRITE,&h)==CB_FS_OK);
     assert(fs->seek(fs->ctx,h,result.active_size)==CB_FS_OK);
     assert(cb_writer_init(&writer,fs,h,result.active_segment,result.last_sequence,result.active_size)==CB_WRITER_OK);
@@ -93,7 +104,9 @@ static void partial_persistence(void)
         cb_sim_fs_crash(sim); cb_recovery_result result; unsigned count=0;
         assert(cb_recover_journal(fs,0,visit,&count,&result)==CB_READER_OK);
         assert(count==(cuts[i]==written?1u:0u) && result.last_sequence==count);
+        size_t repaired_size=(size_t)result.active_size;
         cb_sim_fs_crash(sim); count=0;
+        assert_durable_size(fs,path,repaired_size);
         assert(cb_recover_journal(fs,0,visit,&count,&result)==CB_READER_OK);
         assert(count==(cuts[i]==written?1u:0u)); cb_sim_fs_destroy(sim);
     }
@@ -177,7 +190,9 @@ int main(void)
     assert(fs->read(fs->ctx,h,after,sizeof(after),&got)==CB_FS_OK && got==original_size && !memcmp(before,after,got));
     assert(fs->close(fs->ctx,h)==CB_FS_OK);
     count=0; assert(cb_recover_journal(fs,0,visit,&count,&result)==CB_READER_OK && count==1 && result.last_sequence==1);
+    size_t repaired_size=(size_t)result.active_size;
     cb_sim_fs_crash(sim); count=0;
+    assert_durable_size(fs,"journal/000000000001.log",repaired_size);
     assert(cb_recover_journal(fs,0,visit,&count,&result)==CB_READER_OK && count==1);
     /* A checkpoint beyond the preceding segment forbids deleting a torn header. */
     assert(fs->open(fs->ctx,"journal/000000000002.log",CB_FS_CREATE_EXCLUSIVE,&h)==CB_FS_OK);

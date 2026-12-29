@@ -17,8 +17,10 @@ static void crash_round(size_t failure,int expect_success)
     cb_sim_fs *sim=cb_sim_fs_create(); assert(sim);
     cb_fs *fs=cb_sim_fs_interface(sim); cb_fs_handle lock;
     cb_sim_fs_short_writes(sim,3); cb_sim_fs_fail_after(sim,failure);
+    if (failure) cb_sim_fs_interrupt_at_fault(sim);
     cb_fs_status result=cb_bootstrap_create(fs,random_id,NULL,&lock);
     if (expect_success) assert(result==CB_FS_OK);
+    if (failure) assert(!cb_sim_fs_fault_pending(sim));
     cb_sim_fs_crash(sim);
     cb_fs_handle h; cb_fs_status opened=fs->open(fs->ctx,"database.json",CB_FS_READ,&h);
     if (opened==CB_FS_OK) {
@@ -40,7 +42,7 @@ static cb_reader_status count_visit(void *ctx,uint64_t sequence,const void *payl
     unsigned *count=ctx; ++*count;
     assert(sequence==1 && size==2 && !memcmp(payload,"{}",2)); return CB_READER_OK;
 }
-static void commit_crash_round(size_t failure)
+static size_t commit_crash_round(size_t failure)
 {
     cb_sim_fs *sim=cb_sim_fs_create(); assert(sim);
     cb_fs *fs=cb_sim_fs_interface(sim); cb_fs_handle lock,h;
@@ -50,13 +52,20 @@ static void commit_crash_round(size_t failure)
     cb_journal_writer writer;
     assert(cb_writer_init(&writer,fs,h,1,0,CB_JOURNAL_HEADER_SIZE)==CB_WRITER_OK);
     cb_sim_fs_short_writes(sim,3); cb_sim_fs_fail_after(sim,failure);
+    if (failure) cb_sim_fs_interrupt_at_fault(sim);
     uint64_t seq; cb_writer_status result=cb_writer_append(&writer,"{}",2,&seq);
+    size_t calls=cb_sim_fs_calls(sim);
+    if (failure) {
+        assert(!cb_sim_fs_fault_pending(sim));
+        assert(result==CB_WRITER_OUTCOME_UNKNOWN && writer.poisoned && seq==0);
+    } else assert(result==CB_WRITER_OK && !writer.poisoned && seq==1);
     cb_sim_fs_crash(sim);
     assert(fs->open(fs->ctx,"journal/000000000001.log",CB_FS_READ,&h)==CB_FS_OK);
     cb_reader_result read_result; unsigned count=0;
     assert(cb_journal_read(fs,h,count_visit,&count,&read_result)==CB_READER_OK);
     assert(count<=1 && (result!=CB_WRITER_OK || (count==1 && seq==1)));
     cb_sim_fs_destroy(sim);
+    return calls;
 }
 int main(void)
 {
@@ -92,8 +101,9 @@ int main(void)
     size_t calls=cb_sim_fs_calls(sim); cb_sim_fs_destroy(sim);
     for (size_t i=1;i<=calls;++i) crash_round(i,0);
     crash_round(0,1);
-    for (size_t i=1;i<=12;++i) commit_crash_round(i);
-    commit_crash_round(0);
+    calls=commit_crash_round(0);
+    assert(calls>0);
+    for (size_t i=1;i<=calls;++i) (void)commit_crash_round(i);
     return 0;
 }
 
