@@ -95,7 +95,7 @@ static cb_fs_status injected_sync(void *ctx,const char *path)
     if (fail_sync && !strcmp(path,"journal")) { fail_sync=0; return CB_FS_IO; }
     return real_sync_dir(ctx,path);
 }
-static void reclaim_retry(int sync_failure)
+static void reclaim_retry(int sync_failure,int automatic)
 {
     cb_sim_fs *sim=cb_sim_fs_create(); assert(sim); cb_fs *fs=cb_sim_fs_interface(sim);
     context ctx={0,0,0}; cb_store_options opts={random_id,&ctx,clock_now,NULL,monotonic,&ctx}; cb_store *store=NULL;
@@ -111,7 +111,15 @@ static void reclaim_retry(int sync_failure)
     assert(cb_store_execute(store,&command,&result)==CB_OK && result.sequence==2); cb_commit_result_free(&result);
     real_unlink=fs->unlink; real_sync_dir=fs->sync_dir; fs->unlink=injected_unlink; fs->sync_dir=injected_sync;
     fail_unlink=!sync_failure; fail_sync=sync_failure;
-    assert(cb_store_checkpoint(store)==CB_IO_ERROR && frontier(fs)==2);
+    uint64_t expected=2;
+    if (automatic) {
+        cb_slice later=SLICE("Durable"); command.as.board_update.name=&later;
+        store->dirty_transactions=99;
+        assert(cb_store_execute(store,&command,&result)==CB_OK && !result.no_op);
+        assert(result.sequence==3 && result.maintenance_status==CB_IO_ERROR);
+        cb_commit_result_free(&result); expected=3;
+    } else assert(cb_store_checkpoint(store)==CB_IO_ERROR);
+    assert(frontier(fs)==expected);
     int present; uint64_t deadline;
     assert(cb_store_maintenance_deadline(store,&present,&deadline)==CB_OK && present && deadline==0);
     assert(cb_store_poll(store)==CB_OK);
@@ -124,7 +132,9 @@ static void reclaim_retry(int sync_failure)
     assert(fs->close(fs->ctx,h)==CB_FS_OK);
     assert(cb_store_open(fs,&opts,&store)==CB_OK);
     cb_query q={0}; cb_query_result got; q.kind=CB_GET_BOARD; q.id=board;
-    assert(cb_store_query(store,&q,&got)==CB_OK && got.sequence==2); cb_query_result_free(&got);
+    assert(cb_store_query(store,&q,&got)==CB_OK && got.sequence==expected);
+    if (automatic) assert(strstr(got.json,"Durable")!=NULL);
+    cb_query_result_free(&got);
     assert(cb_store_close(store)==CB_OK); cb_sim_fs_destroy(sim);
 }
 static void recovery_and_clock(void)
@@ -152,5 +162,5 @@ static void recovery_and_clock(void)
     assert(cb_store_maintenance_deadline(store,&present,&deadline)==CB_OK && !present);
     assert(cb_store_close(store)==CB_OK); cb_sim_fs_destroy(sim);
 }
-int main(void) { run(0); run(1); reclaim_retry(0); reclaim_retry(1); recovery_and_clock(); return 0; }
+int main(void) { run(0); run(1); reclaim_retry(0,0); reclaim_retry(1,0); reclaim_retry(0,1); recovery_and_clock(); return 0; }
 
