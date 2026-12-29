@@ -237,6 +237,8 @@ static size_t deletion_checkpoint(size_t failure)
     if (failure) assert(!cb_sim_fs_fault_pending(sim)); else assert(status==CB_OK);
     if (!failure) assert(trace_seen==(CARD_UNLINK|CARD_SYNC|BOARD_UNLINK|CARDS_RMDIR|BOARD_SYNC|BOARD_RMDIR|BOARDS_SYNC|MANIFEST_REPLACE|ROOT_SYNC|JOURNAL_UNLINK|JOURNAL_SYNC));
     crash_store(sim,store); store=NULL;
+    /* A captured crash image also contains the instrumented function table. */
+    fs->unlink=trace_unlink_next; fs->rmdir=trace_rmdir_next; fs->sync_dir=trace_sync_next; fs->replace=trace_replace_next;
     char bytes[4096],old_path[160]; cb_fs_handle h; size_t n; cb_manifest manifest={0};
     assert(fs->open(fs->ctx,"database.json",CB_FS_READ,&h)==CB_FS_OK);
     assert(fs->read(fs->ctx,h,bytes,sizeof(bytes),&n)==CB_FS_OK && cb_manifest_decode(bytes,n,&manifest)==CB_MANIFEST_OK);
