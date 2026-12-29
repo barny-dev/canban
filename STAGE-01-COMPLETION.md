@@ -261,12 +261,30 @@ partial-persistence combinations. Automatic reclamation scheduling remains task
 
 Task 3 passed independent round-02 review at `f4780e849078350e13ffc8a20ef841f4e15bb6bf`. Findings T01–T06 and R06–R07 are accepted. All five CI jobs passed in [run 52540699350](https://github.com/barny-dev/canban/actions/runs/52540699350). Task 4 may proceed; Stage 01 final acceptance remains outstanding.
 
-## 4/5 — Checkpoint scheduling (in progress)
+## 4/5 — Checkpoint scheduling
 
 Reclaim-only failure now schedules an immediate retry, including when an unlink
 was visible but its directory sync failed. Retry only removes segments covered
 by the durable manifest, retains the active segment, and leaves later dirty work
 scheduled independently. The test suite includes idle retries after both unlink
-and directory-sync failures. Further checkpoint contract tests, review of failure
-semantics, and exact-head CI validation remain required before task 4 is complete.
+and directory-sync failures. R05 is addressed by this retry path. A retry syncs
+the journal directory even when no old segment remains visible, and stops before
+any segment newer than the durable manifest. Newly dirty transactions keep their
+original scheduling baseline. The owner must poll on the store thread at the
+reported deadline; a zero deadline requests an immediate poll, with backoff after
+repeated I/O errors. No extra thread or persistent frontier is introduced.
+
+Existing scheduling tests exercise the 100-transaction and 60-second thresholds,
+no-ops, repeated writes, idle polling and close. New tests exercise both reclaim
+faults, a post-commit automatic reclaim failure, recovery scheduling, clock
+overflow, and uncertain manifest sync after an automatic checkpoint. The latter
+verifies a successful committed result, query visibility, rejected later writes,
+and recovery of the committed state. Existing checkpoint and store crash tests
+enumerate materialization, manifest and reclaim interruption points. Clock
+regression and failed initial clock reads cause an immediate checkpoint; an
+unrepresentable deadline now does the same. Recovered dirty time starts at open.
+
+The simulator does not prove all real filesystem failure combinations. The
+Windows storage adapter remains deferred. Exact-head CI is required; Stage 01
+final acceptance and independent task 4 review remain outstanding.
 
