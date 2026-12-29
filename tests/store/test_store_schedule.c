@@ -6,6 +6,7 @@
 #undef NDEBUG
 #endif
 #include <assert.h>
+#include <stdlib.h>
 #include <string.h>
 typedef struct context { unsigned seed; uint64_t now; int fail_clock; } context;
 static cb_fs_status random_id(void *ctx,unsigned char *out,size_t n)
@@ -126,5 +127,30 @@ static void reclaim_retry(int sync_failure)
     assert(cb_store_query(store,&q,&got)==CB_OK && got.sequence==2); cb_query_result_free(&got);
     assert(cb_store_close(store)==CB_OK); cb_sim_fs_destroy(sim);
 }
-int main(void) { run(0); run(1); reclaim_retry(0); reclaim_retry(1); return 0; }
+static void recovery_and_clock(void)
+{
+    cb_sim_fs *sim=cb_sim_fs_create(); assert(sim); cb_fs *fs=cb_sim_fs_interface(sim);
+    context ctx={0,10,0}; cb_store_options opts={random_id,&ctx,clock_now,NULL,monotonic,&ctx}; cb_store *store=NULL;
+    assert(cb_store_create(fs,&opts,&store)==CB_OK);
+    cb_command command={0}; cb_commit_result result;
+    command.kind=CB_BOARD_CREATE; command.as.board_create.prefix=SLICE("CB");
+    command.as.board_create.name=SLICE("Board"); command.as.board_create.description=SLICE("");
+    assert(cb_store_execute(store,&command,&result)==CB_OK); cb_commit_result_free(&result);
+    cb_store_abort(store->core); free(store); ctx.now=100;
+    assert(cb_store_open(fs,&opts,&store)==CB_OK);
+    int present; uint64_t deadline;
+    assert(cb_store_maintenance_deadline(store,&present,&deadline)==CB_OK && present && deadline==160);
+    ctx.now=159; assert(cb_store_poll(store)==CB_OK && frontier(fs)==0);
+    ctx.now=160; assert(cb_store_poll(store)==CB_OK && frontier(fs)==1);
+    ctx.now=UINT64_MAX-30;
+    cb_slice name=SLICE("Overflow"); memset(&command,0,sizeof(command));
+    command.kind=CB_BOARD_CREATE; command.as.board_create.prefix=SLICE("OV");
+    command.as.board_create.name=name; command.as.board_create.description=SLICE("");
+    assert(cb_store_execute(store,&command,&result)==CB_OK && result.maintenance_status==CB_OK);
+    cb_commit_result_free(&result);
+    assert(frontier(fs)==2);
+    assert(cb_store_maintenance_deadline(store,&present,&deadline)==CB_OK && !present);
+    assert(cb_store_close(store)==CB_OK); cb_sim_fs_destroy(sim);
+}
+int main(void) { run(0); run(1); reclaim_retry(0); reclaim_retry(1); recovery_and_clock(); return 0; }
 
