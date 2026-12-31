@@ -1,6 +1,6 @@
 # Implementation guidance
 
-- Consult the relevant canonical specifications under `/canban/` in Dropbox before implementation.
+- Consult the relevant canonical specifications supplied through owner-provided task context before implementation; do not expose private source locations in tracked files.
 - Restrict changes to the assigned stage and respect existing architectural boundaries.
 - Isolate platform-dependent functionality behind platform interfaces; avoid global mutable state.
 - Document intentionally deferred work in `docs/FOLLOWUPS.md` if necessary.
@@ -65,18 +65,9 @@ Before declaring an implementation task complete:
 - Investigate failures before classifying them as unrelated or environmental.
 - If CI is genuinely unavailable, report the specific blocker and distinguish verified from unverified behavior.
 
-#### Temporary Stage 01 macOS exception (2026-12-28)
+#### Native CI checks
 
-Per the project owner's decision, a successful macOS Clang job is optional for
-Stage 01 while GitHub-hosted macOS runners are unreliable. Linux GCC, Linux
-Clang, Windows MSVC (portable components) and Linux sanitizer jobs remain
-mandatory and must succeed on the latest PR head. Keep the macOS job enabled
-and report its actual result. A queued or infrastructure-cancelled job does not
-block acceptance; it is not evidence of macOS validation. Investigate actual
-build or test failures rather than dismissing them as runner availability.
-Revisit this exception after runner availability improves or before relying on
-macOS-specific support. See [docs/FOLLOWUPS.md](docs/FOLLOWUPS.md) for an
-alternative native runner option.
+The Stage 01 macOS exception was limited to that stage. Keep macOS enabled; waiving a required native check requires current explicit owner authorization. See [docs/FOLLOWUPS.md](docs/FOLLOWUPS.md) for a runner alternative.
 
 ### Final implementation report
 
@@ -90,3 +81,8 @@ Include:
 - Concise summary of implemented functionality.
 - Any remaining limitations or intentionally deferred work.
 - Any unimplemented requirements and their justification.
+
+
+## Documentation maintenance
+
+Keep README status and roadmap, public implementation and interface/format contracts, limits and follow-ups consistent with changed code and accepted design. Distinguish planned work from shipped behavior. Check links and examples and substantiate claims against the implementation and tests. Archive dated work notes as history rather than treating them as current status. Do not copy canonical specifications into the repository.

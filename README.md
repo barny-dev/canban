@@ -1,72 +1,35 @@
 # canban
 
-canban is a planned local-first, filesystem-backed Kanban application in C11, with a daemon and TUI, CLI, MCP and HTTP interfaces. The standalone database library is in development. `canban` and `canband` currently accept only `--version`; all other invocations fail with a message.
+canban is a local-first Kanban project in C11, intended for people, scripts and AI agents. It keeps data in a filesystem-owned store with readable snapshots and crash-aware persistence. The planned `canband` daemon will own one store; `canban` will provide terminal and command-line clients and an MCP adapter, with optional HTTP access planned. Clients will share a command/query model through the daemon. The single owner is essential: snapshots are not an invitation to edit live files or use a synchronized multiwriter directory.
 
-## Build and test
+## Status
 
-CMake 3.21 or newer and a C11 compiler are required. The intended development toolchains are GCC and Clang on Linux, Apple Clang on macOS, and MSVC on Windows. The CI workflow tests these toolchains; platform support and durability guarantees remain to be established by later stages.
+Repository infrastructure (Stage 00) and the standalone database (Stage 01) are complete and merged. The library implements boards, custom columns, labels, cards, revisions, WIP admission, filtering and ordering, journal recovery and checkpointing. The `canban` and `canband` executables currently only accept `--version`. There is no usable Kanban UI or CLI, daemon, IPC, subscriptions, HTTP, MCP or distribution yet.
+
+Daemon and CLI are next; the TUI, live updates, MCP, HTTP and distribution are planned. This repository is not yet a usable application.
+
+## Build and explore
+
+You need CMake 3.21 or newer and a C11 compiler. By default CMake fetches the pinned yyjson 0.10.0 source archive and verifies its checksum. Offline and system dependency options, strict warnings, sanitizers and parser fuzzing are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ```sh
-cmake --preset debug
+cmake --preset debug -DCANBAN_WARNINGS_AS_ERRORS=ON
 cmake --build --preset debug
 ctest --preset debug
 ```
 
-Replace `debug` with `release` for an optimized build. On Linux with GCC or Clang, use `sanitizer` for ASan and UBSan. Presets support both single- and multi-configuration generators. Set `CANBAN_BUILD_TESTS=OFF` to omit tests; set `CANBAN_WARNINGS_AS_ERRORS=ON` for strict project warnings.
-
-By default CMake downloads yyjson 0.10.0 from its upstream source archive and verifies its SHA-256 digest. yyjson is MIT licensed; its license is included in the source archive. For offline builds, pre-download that exact archive, verify the SHA-256 in `CMakeLists.txt`, extract it, and configure with `-DFETCHCONTENT_SOURCE_DIR_YYJSON=/absolute/path/to/yyjson-0.10.0`. Alternatively, install yyjson headers and library and pass `-DCANBAN_USE_SYSTEM_DEPS=ON`; set `CMAKE_PREFIX_PATH` if needed. System dependency versions are managed by the user. Review upstream releases, security advisories and license on dependency updates, pin the new archive and checksum, and run CI. Nothing is downloaded at application runtime.
-
-## Roadmap
-
-- 00: Repository initialization and development infrastructure.
-- 01: Standalone database (in progress).
-- 02: Daemon and CLI.
-- 03: Terminal UI.
-- 04: Live updates.
-- 05: MCP.
-- 06: HTTP.
-- 07: Distribution and release readiness.
-
-## Database library
-
-The Stage 01 draft exposes typed requests and owned query results through
-`include/canban/store.h`. On POSIX, `include/canban/posix.h` supplies the
-filesystem, secure random, UTC clock and monotonic clock adapters. The root
-must be an existing empty directory when creating a database. Keep the
-filesystem adapter alive until the store closes; free query and commit results
-with their matching functions. The API is single-thread-affine.
-
-The single-threaded owner must query `cb_store_maintenance_deadline` and call
-`cb_store_poll` on the owning thread when the deadline expires, including when
-no requests arrive. The eventual daemon must integrate this deadline into its
-event loop. A zero deadline means maintenance is due immediately. Mutations also check the
-deadline and initiate a checkpoint after 100 effective transactions. A commit
-remains successful if later maintenance fails; inspect `maintenance_status`.
-Check `cb_store_health` after an error: retry maintenance with backoff when it
-returns `CB_OK`, or close and reopen when it returns `CB_REOPEN_REQUIRED`.
-`CB_CORRUPT` reports corruption. The deadline API returns these terminal health
-statuses without scheduling another timer.
-A commit returning `CB_OUTCOME_UNKNOWN` may have taken effect: do not retry it
-blindly; close and reopen to recover.
-
-## Format and backups
-
-The data root contains `database.json`, the stable `database.lock`, numbered
-files in `journal/`, and JSON snapshots under `boards/<id>/`. Journal records
-are checksummed binary frames with JSON payloads; the other data files are
-UTF-8 JSON. Snapshots can temporarily lag or be ahead of the checkpoint, so
-individual files are not an independent backup.
-
-Stop the daemon or checkpoint and close the store before copying the **entire**
-data root. Do not edit the live files or put the live database on a network or
-cloud-synchronized filesystem. The [v1 format](docs/format-v1.md) and [durability contract](docs/durability.md)
-describe the on-disk representation and its limits; platform limitations are tracked in
-[docs/FOLLOWUPS.md](docs/FOLLOWUPS.md).
-
-With Clang and libFuzzer available, build the parser fuzz target separately:
+This produces libraries, test executables and the two placeholder executables. On POSIX, the following selects API, simulated crash and real process-crash tests:
 
 ```sh
-cmake -S . -B build/fuzz -DCMAKE_C_COMPILER=clang -DCANBAN_BUILD_TESTS=OFF -DCANBAN_BUILD_FUZZERS=ON
-cmake --build build/fuzz --target fuzz_parser
-build/fuzz/fuzz_parser -max_total_time=60
+ctest --preset debug -R '^(store_api|process_crash|complex_crash)$'
 ```
+
+Use `release` for optimized builds and `sanitizer` for ASan/UBSan on supported Linux compilers. GitHub Actions validates Linux GCC and Clang, macOS Clang, Windows MSVC portable components and Linux sanitizers. Windows currently has no native filesystem/time/random adapter or database durability support; its tests use portable components and a simulated filesystem.
+
+## Explore the implementation
+
+- [Database implementation and integration](docs/database.md), [format v1](docs/format-v1.md), [durability](docs/durability.md), and [follow-ups](docs/FOLLOWUPS.md).
+- [Store API](include/canban/store.h), [domain](src/domain), [store](src/store), [platform](src/platform), and [tests](tests).
+- [Contributing and build options](CONTRIBUTING.md).
+
+Licensed under the [MIT license](LICENSE).
