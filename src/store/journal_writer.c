@@ -53,7 +53,9 @@ cb_writer_status cb_writer_append(cb_journal_writer *w, const void *payload,
             fs->sync_dir(fs->ctx,"journal") != CB_FS_OK) {
             (void)fs->close(fs->ctx,next); w->poisoned=1; free(record); return CB_WRITER_OUTCOME_UNKNOWN;
         }
-        if (fs->close(fs->ctx,w->file) != CB_FS_OK) {
+        cb_fs_status close_status=fs->close(fs->ctx,w->file);
+        w->file=-1; /* close consumes the handle even when it reports failure */
+        if (close_status != CB_FS_OK) {
             (void)fs->close(fs->ctx,next); w->poisoned=1; free(record); return CB_WRITER_OUTCOME_UNKNOWN;
         }
         w->file=next; ++w->segment; w->size=CB_JOURNAL_HEADER_SIZE;
@@ -67,7 +69,7 @@ cb_writer_status cb_writer_append(cb_journal_writer *w, const void *payload,
 cb_writer_status cb_writer_close(cb_journal_writer *w)
 {
     if (!w || !w->fs) return CB_WRITER_INVALID;
-    cb_fs_status s=w->fs->close(w->fs->ctx,w->file);
+    cb_fs_status s=w->file == -1 ? CB_FS_OK : w->fs->close(w->fs->ctx,w->file);
     memset(w,0,sizeof(*w));
     return s == CB_FS_OK ? CB_WRITER_OK : CB_WRITER_IO;
 }

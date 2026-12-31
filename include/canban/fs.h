@@ -6,7 +6,10 @@
 
 /* All paths are relative to the store root. Implementations must reject
  * traversal and symbolic links in every component, including the final one.
- * Handles belong to an fs instance and are invalid after close. */
+ * Handles belong to an fs instance. Close and unlock consume a valid handle
+ * even when they report an error; callers must never retry it. An adapter
+ * must attempt to release the resource and report any failure. A platform
+ * may not guarantee release after an exceptional OS-level failure. */
 typedef intptr_t cb_fs_handle;
 typedef enum cb_fs_status {
     CB_FS_OK, CB_FS_NOT_FOUND, CB_FS_EXISTS, CB_FS_BUSY, CB_FS_INVALID,

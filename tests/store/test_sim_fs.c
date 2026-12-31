@@ -94,6 +94,18 @@ int main(void)
 {
     cb_sim_fs *sim=cb_sim_fs_create(); assert(sim); cb_fs *fs=cb_sim_fs_interface(sim);
     cb_fs_handle h; size_t n;
+    /* A reported close or unlock failure still consumes the handle. */
+    assert(fs->lock(fs->ctx,"lock-test",&h)==CB_FS_OK);
+    cb_sim_fs_fail_after(sim,1);
+    assert(fs->unlock(fs->ctx,h)==CB_FS_IO && !cb_sim_fs_fault_pending(sim));
+    assert(fs->lock(fs->ctx,"lock-test",&h)==CB_FS_OK);
+    assert(fs->unlock(fs->ctx,h)==CB_FS_OK);
+    assert(fs->open(fs->ctx,"close-test",CB_FS_CREATE_EXCLUSIVE,&h)==CB_FS_OK);
+    cb_sim_fs_fail_after(sim,1);
+    assert(fs->close(fs->ctx,h)==CB_FS_IO && !cb_sim_fs_fault_pending(sim));
+    assert(fs->close(fs->ctx,h)==CB_FS_INVALID);
+    cb_sim_fs_destroy(sim);
+    sim=cb_sim_fs_create(); assert(sim); fs=cb_sim_fs_interface(sim);
     assert(fs->open(fs->ctx,"a",CB_FS_CREATE_EXCLUSIVE,&h)==CB_FS_OK);
     assert(fs->write(fs->ctx,h,"x",1,&n)==CB_FS_OK && n==1);
     assert(fs->flush(fs->ctx,h)==CB_FS_OK);

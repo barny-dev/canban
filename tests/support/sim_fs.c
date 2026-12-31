@@ -156,9 +156,9 @@ static cb_fs_status sim_flush(void *v,cb_fs_handle h)
 static cb_fs_status sim_close(void *v,cb_fs_handle h)
 {
     cb_sim_fs *s=v; handle *p=get_handle(s,h); if (!p) return CB_FS_INVALID;
-    if (fail(s)) return CB_FS_IO;
+    int failed=fail(s);
     if (p->lock) s->nodes[p->inode].locked=0;
-    p->used=0; return CB_FS_OK;
+    p->used=0; return failed ? CB_FS_IO : CB_FS_OK;
 }
 static cb_fs_status sim_mkdir(void *v,const char *path)
 {

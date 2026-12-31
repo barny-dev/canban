@@ -11,7 +11,8 @@ cb_sim_fs *cb_sim_fs_create(void);
 void cb_sim_fs_destroy(cb_sim_fs *sim);
 cb_fs *cb_sim_fs_interface(cb_sim_fs *sim);
 void cb_sim_fs_crash(cb_sim_fs *sim);
-/* Fail one numbered subsequent operation before it takes effect; zero disables. */
+/* Fail one numbered subsequent operation before it takes effect; zero disables.
+ * Close and unlock still consume the handle when this fault fires. */
 void cb_sim_fs_fail_after(cb_sim_fs *sim, size_t invocation);
 void cb_sim_fs_short_writes(cb_sim_fs *sim, size_t max_bytes);
 void cb_sim_fs_short_reads(cb_sim_fs *sim, size_t max_bytes);

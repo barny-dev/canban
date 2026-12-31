@@ -7,7 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct mock { unsigned char bytes[256]; size_t size; int writes, flushes, syncs, opens, closes; int fail_write, fail_flush, short_write; } mock;
+typedef struct mock { unsigned char bytes[256]; size_t size; int writes, flushes, syncs, opens, closes; int fail_write, fail_flush, short_write, fail_close; } mock;
 static cb_fs_status op(void *p,const char *path,cb_fs_open_mode m,cb_fs_handle *h)
 { mock *x=p; assert(!strcmp(path,"journal/000000000002.log") && m==CB_FS_CREATE_EXCLUSIVE); ++x->opens; *h=2; return CB_FS_OK; }
 static cb_fs_status wr(void *p,cb_fs_handle h,const void *data,size_t n,size_t *written)
@@ -20,7 +20,7 @@ static cb_fs_status fl(void *p,cb_fs_handle h)
 { mock *x=p; (void)h; ++x->flushes; return x->fail_flush ? CB_FS_IO : CB_FS_OK; }
 static cb_fs_status count_write(void *p,cb_fs_handle h,const void *data,size_t n,size_t *written)
 { mock *x=p; (void)h; (void)data; ++x->writes; *written=n; return CB_FS_OK; }
-static cb_fs_status cl(void *p,cb_fs_handle h) { mock *x=p; (void)h; ++x->closes; return CB_FS_OK; }
+static cb_fs_status cl(void *p,cb_fs_handle h) { mock *x=p; (void)h; ++x->closes; return x->fail_close == x->closes ? CB_FS_IO : CB_FS_OK; }
 static cb_fs_status sd(void *p,const char *path) { mock *x=p; assert(!strcmp(path,"journal")); ++x->syncs; return CB_FS_OK; }
 static cb_fs make_fs(mock *x) { cb_fs fs={0}; fs.ctx=x; fs.open=op; fs.write=wr; fs.flush=fl; fs.close=cl; fs.sync_dir=sd; return fs; }
 int main(void)
@@ -55,6 +55,13 @@ int main(void)
     assert(cb_writer_append(&w,"{}",2,&seq)==CB_WRITER_OK && seq==2);
     assert(w.segment==2 && m.opens==1 && m.syncs==1 && m.flushes==3);
     assert(cb_writer_close(&w)==CB_WRITER_OK); free(large);
+    /* A failed close consumes the old handle; shutdown must not close it again. */
+    memset(&m,0,sizeof(m)); fs=make_fs(&m); m.fail_close=1;
+    assert(cb_writer_init(&w,&fs,1,1,0,16u*1024u*1024u)==CB_WRITER_OK);
+    assert(cb_writer_append(&w,"{}",2,&seq)==CB_WRITER_OUTCOME_UNKNOWN && seq==0);
+    assert(m.closes==2 && w.poisoned && w.file==-1);
+    assert(cb_writer_append(&w,"{}",2,&seq)==CB_WRITER_OUTCOME_UNKNOWN);
+    assert(cb_writer_close(&w)==CB_WRITER_OK && m.closes==2);
     return 0;
 }
 
