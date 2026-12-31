@@ -299,6 +299,49 @@ static void command_boundaries(void)
     after=whole_state(store); assert(!strcmp(before,after)); free(before); free(after);
     assert(cb_store_close(store)==CB_OK); cb_sim_fs_destroy(sim);
 }
+
+/* Exercise both structural operations through commit and journal-only recovery. */
+static void structural_roundtrip(void)
+{
+    cb_sim_fs *sim=cb_sim_fs_create(); assert(sim); cb_fs *fs=cb_sim_fs_interface(sim);
+    unsigned seed=0; cb_store_options opts={random_id,&seed,clock_now,NULL,monotonic,NULL}; cb_store *store=NULL;
+    cb_command cmd={0}; cb_commit_result result; cb_query q={0}; cb_query_result qr;
+    assert(cb_store_create(fs,&opts,&store)==CB_OK);
+    cmd.kind=CB_BOARD_CREATE; cmd.as.board_create.prefix=SLICE("ST"); cmd.as.board_create.name=SLICE("Board"); cmd.as.board_create.description=SLICE("");
+    assert(cb_store_execute(store,&cmd,&result)==CB_OK && result.sequence==1);
+    char board[33],first[33],last[33],label[33],card[33]; memcpy(board,result.primary_id,33);
+    yyjson_doc *doc=yyjson_read(result.primary_json,result.primary_length,0); assert(doc);
+    yyjson_val *columns=yyjson_obj_get(yyjson_doc_get_root(doc),"columns"); assert(yyjson_arr_size(columns)==3);
+    memcpy(first,yyjson_get_str(yyjson_obj_get(yyjson_arr_get(columns,0),"id")),33);
+    memcpy(last,yyjson_get_str(yyjson_obj_get(yyjson_arr_get(columns,2),"id")),33);
+    yyjson_doc_free(doc); cb_commit_result_free(&result);
+    memset(&cmd,0,sizeof(cmd)); cmd.kind=CB_COLUMN_MOVE; cmd.board_id=board; cmd.entity_id=last; cmd.as.column_move.anchor.before=first;
+    assert(cb_store_execute(store,&cmd,&result)==CB_OK && !result.no_op && result.sequence==2); cb_commit_result_free(&result);
+    memset(&cmd,0,sizeof(cmd)); cmd.kind=CB_LABEL_ADD; cmd.board_id=board; cmd.as.label.name=SLICE("Label");
+    assert(cb_store_execute(store,&cmd,&result)==CB_OK && result.sequence==3); memcpy(label,result.primary_id,33); cb_commit_result_free(&result);
+    const char *labels[]={label};
+    memset(&cmd,0,sizeof(cmd)); cmd.kind=CB_CARD_CREATE; cmd.board_id=board; cmd.as.card_create.column_id=first;
+    cmd.as.card_create.title=SLICE("Task"); cmd.as.card_create.description=SLICE(""); cmd.as.card_create.labels=labels; cmd.as.card_create.label_count=1;
+    assert(cb_store_execute(store,&cmd,&result)==CB_OK && result.sequence==4); memcpy(card,result.primary_id,33); cb_commit_result_free(&result);
+    memset(&cmd,0,sizeof(cmd)); cmd.kind=CB_LABEL_DELETE; cmd.board_id=board; cmd.entity_id=label;
+    assert(cb_store_execute(store,&cmd,&result)==CB_OK && !result.no_op && result.sequence==5); cb_commit_result_free(&result);
+    char *before=whole_state(store);
+    cb_sim_fs_crash(sim); cb_store_abort(store->core); free(store); store=NULL;
+    assert(cb_store_open(fs,&opts,&store)==CB_OK); char *after=whole_state(store); assert(!strcmp(before,after)); free(before); free(after);
+    q.kind=CB_GET_BOARD; q.id=board; assert(cb_store_query(store,&q,&qr)==CB_OK && qr.sequence==5);
+    doc=yyjson_read(qr.json,qr.length,0); assert(doc); yyjson_val *root=yyjson_doc_get_root(doc);
+    columns=yyjson_obj_get(root,"columns"); assert(yyjson_arr_size(columns)==3);
+    assert(yyjson_equals_str(yyjson_obj_get(yyjson_arr_get(columns,0),"id"),last));
+    assert(yyjson_equals_str(yyjson_obj_get(yyjson_arr_get(columns,1),"id"),first));
+    assert(yyjson_arr_size(yyjson_obj_get(root,"labels"))==0);
+    yyjson_doc_free(doc); cb_query_result_free(&qr);
+    memset(&q,0,sizeof(q)); q.kind=CB_GET_CARD; q.id=card; assert(cb_store_query(store,&q,&qr)==CB_OK && qr.sequence==5);
+    doc=yyjson_read(qr.json,qr.length,0); assert(doc); root=yyjson_doc_get_root(doc);
+    assert(yyjson_arr_size(yyjson_obj_get(root,"labels"))==0 && yyjson_get_uint(yyjson_obj_get(root,"revision"))==2);
+    yyjson_doc_free(doc); cb_query_result_free(&qr);
+    assert(cb_store_close(store)==CB_OK); cb_sim_fs_destroy(sim);
+}
+
 int main(void)
 {
     cb_sim_fs *sim=cb_sim_fs_create(); assert(sim); cb_fs *fs=cb_sim_fs_interface(sim);
@@ -343,6 +386,6 @@ int main(void)
     memset(&q,0,sizeof(q)); q.kind=CB_LIST_BOARDS; assert(cb_store_query(store,&q,&qr)==CB_OK);
     doc=yyjson_read(qr.json,qr.length,0); assert(doc && yyjson_arr_size(yyjson_doc_get_root(doc))==0);
     yyjson_doc_free(doc); cb_query_result_free(&qr); assert(cb_store_close(store)==CB_OK);
-    cb_sim_fs_destroy(sim); label_updates(); malformed_snapshot_and_entry(); optional_fields(); corrupt_replay_and_version(); command_boundaries(); return 0;
+    cb_sim_fs_destroy(sim); structural_roundtrip(); label_updates(); malformed_snapshot_and_entry(); optional_fields(); corrupt_replay_and_version(); command_boundaries(); return 0;
 }
 
