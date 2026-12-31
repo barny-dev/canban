@@ -315,3 +315,33 @@ review; they do not represent Stage 01 final acceptance.
 ### Independent review round 01 — accepted
 
 Task 4 passed independent round-01 review at `0571d18b2a47873a3de1639bfa402b97e443b5a6`. R05 and C01–C04 are accepted. All five CI jobs passed in [run 52958525492](https://github.com/barny-dev/canban/actions/runs/52958525492). This acceptance is for task 4; final delivery and exact-head CI remain pending.
+
+## 5/5 — Final verification and delivery
+
+The acceptance evidence above records R01–R04 and R08 fixed and independently
+accepted, T01–T06 and R06–R07 accepted in task 3, and R05 and C01–C04 accepted
+in task 4. Later changes through task 4 preserve the pure domain planner,
+store orchestration and platform interfaces. The test matrix above and the
+repository tests cover simulated acknowledged-prefix recovery, invalid commands
+without filesystem calls, restart, framing, corruption, checkpoint scheduling,
+retry and close. The durability model and indistinguishable missing-suffix
+limitation are described in [docs/durability.md](docs/durability.md).
+
+The final delivery audit identified missing explicit store-level evidence for
+column move and used-label deletion. `tests/store/test_store_api.c` now executes
+both through the library, checks the label cascade and column order, and compares
+the complete state after a journal-only simulated power crash and reopen.
+The existing coverage is bounded and does not enumerate every possible partial
+persistence image or invalid-input combination. Real process termination is not
+a power-loss test.
+
+The format and whole-root backup procedure are documented in
+[README.md](README.md) and [docs/format-v1.md](docs/format-v1.md). Windows
+filesystem and durability support remain deferred; Windows CI tests portable
+components only. Owner-driven idle maintenance and other non-blocking follow-ups
+are recorded in [docs/FOLLOWUPS.md](docs/FOLLOWUPS.md). No independent
+persisted commit frontier or later-stage functionality was added.
+
+**Completion decision:** implementation and review prerequisites are addressed,
+subject to final-head CI and independent delivery review. Exact-head results and
+PR readiness are recorded on the PR rather than as an obsolete SHA in this file.
