@@ -24,7 +24,7 @@ jobs:
           - os: windows-latest
             cc: cl
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 45 || 15 }}
     env:
       CC: ${{ matrix.cc }}
     steps:
