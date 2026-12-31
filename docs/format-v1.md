@@ -38,6 +38,6 @@ and the new manifest are durable; the active segment is retained. The precise
 crash and observable-gap contract is described in [durability.md](durability.md).
 
 Checkpoint and close the store where possible, check errors, then copy the entire
-closed root, including the journal and manifest. A daemon is not implemented yet. Do not copy selected snapshots as an
-independent backup and do not modify files while the store is open.
-
+closed root, including the journal and manifest. A daemon is not implemented
+yet. Do not copy selected snapshots as an independent backup and do not modify
+files while the store is open.
