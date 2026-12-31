@@ -311,3 +311,7 @@ reclaim is pending, and a torn-header active-segment case have focused tests.
 These corrections and their exact-head CI await independent
 review; they do not represent Stage 01 final acceptance.
 
+
+### Independent review round 01 — accepted
+
+Task 4 passed independent round-01 review at `0571d18b2a47873a3de1639bfa402b97e443b5a6`. R05 and C01–C04 are accepted. All five CI jobs passed in [run 52958525492](https://github.com/barny-dev/canban/actions/runs/52958525492). This acceptance is for task 4; final delivery and exact-head CI remain pending.
