@@ -41,6 +41,9 @@ cb_status cb_store_checkpoint(cb_store *);
  * CB_CORRUPT reports terminal corruption. CB_OK permits maintenance retries.
  * A previously successful command remains committed regardless of health. */
 cb_status cb_store_health(const cb_store *);
+/* Retrieve and clear the latched clock failure, regression or deadline
+ * overflow indication, including anomalies handled by a successful poll. */
+cb_status cb_store_take_clock_anomaly(cb_store *,int *observed);
 /* Call on the single-threaded owner at the deadline, including while idle.
  * Clock read failure, overflow, or regression against a previous observation
  * during this dirty interval attempts a checkpoint immediately. If that

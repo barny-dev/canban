@@ -41,7 +41,7 @@ static cb_status init_store(cb_fs *fs,const cb_store_options *options,cb_store *
         store->dirty_transactions=store->core->writer.sequence-store->core->manifest.checkpoint_sequence;
         if (options->monotonic(options->monotonic_ctx,&store->dirty_since)==CB_FS_OK) {
             store->dirty_since_valid=1; store->last_clock=store->dirty_since;
-        }
+        } else store->clock_anomaly=1;
     }
     *out=store; return CB_OK;
 }
@@ -113,6 +113,7 @@ cb_status cb_store_execute(cb_store *s,const cb_command *command,cb_commit_resul
         if (!s->dirty_transactions) {
             s->dirty_since_valid=s->options.monotonic(s->options.monotonic_ctx,&s->dirty_since)==CB_FS_OK;
             if (s->dirty_since_valid) s->last_clock=s->dirty_since;
+            else s->clock_anomaly=1;
         }
         if (s->dirty_transactions<UINT64_MAX) ++s->dirty_transactions;
     }

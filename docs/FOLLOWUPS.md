@@ -28,6 +28,8 @@
   A clock read failure, overflow or observed regression causes an immediate
   checkpoint attempt; a safe failure leaves it immediately due. Clock changes
   between observations and elapsed time while closed cannot be reconstructed.
+  The owner can retrieve and clear observed failures, regressions or deadline
+  overflow using `cb_store_take_clock_anomaly`, even after a successful poll.
   Recovery schedules reclaim for validated, covered sealed segments after its
   durability barrier. A successful no-op may service already-due maintenance;
   it does not itself mutate data or advance the transaction count or sequence.

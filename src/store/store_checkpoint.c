@@ -250,15 +250,18 @@ cb_status cb_store_poll(cb_store *s)
     if (s->core->writer.poisoned) return CB_OUTCOME_UNKNOWN;
     if (!s->dirty_transactions) return s->reclaim_pending?retry_reclaim(s):CB_OK;
     if (s->dirty_transactions>=CB_CHECKPOINT_TRANSACTION_LIMIT) return cb_store_checkpoint(s);
-    if (!s->dirty_since_valid || s->dirty_since>UINT64_MAX-CB_CHECKPOINT_DELAY_SECONDS)
+    if (!s->dirty_since_valid) return cb_store_checkpoint(s);
+    if (s->dirty_since>UINT64_MAX-CB_CHECKPOINT_DELAY_SECONDS) {
+        s->clock_anomaly=1;
         return cb_store_checkpoint(s);
+    }
     uint64_t now=0;
     if (s->options.monotonic(s->options.monotonic_ctx,&now)!=CB_FS_OK) {
-        s->dirty_since_valid=0; return cb_store_checkpoint(s);
+        s->clock_anomaly=1; s->dirty_since_valid=0; return cb_store_checkpoint(s);
     }
     /* A failed clock read at the clean-to-dirty transition or a clock that
      * moved backwards leaves the true deadline unknown. Checkpoint now. */
-    if (now<s->last_clock) { s->dirty_since_valid=0; return cb_store_checkpoint(s); }
+    if (now<s->last_clock) { s->clock_anomaly=1; s->dirty_since_valid=0; return cb_store_checkpoint(s); }
     s->last_clock=now;
     if (now-s->dirty_since>=CB_CHECKPOINT_DELAY_SECONDS) return cb_store_checkpoint(s);
     return s->reclaim_pending?retry_reclaim(s):CB_OK;
@@ -270,6 +273,12 @@ cb_status cb_store_health(const cb_store *s)
     if (s->degraded==2) return CB_CORRUPT;
     if (s->degraded || s->core->writer.poisoned) return CB_REOPEN_REQUIRED;
     return CB_OK;
+}
+
+cb_status cb_store_take_clock_anomaly(cb_store *s,int *observed)
+{
+    if (!s || !s->core || !observed) return CB_INVALID_ARGUMENT;
+    *observed=s->clock_anomaly; s->clock_anomaly=0; return CB_OK;
 }
 
 cb_status cb_store_maintenance_deadline(const cb_store *s,int *present,uint64_t *deadline)

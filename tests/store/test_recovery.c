@@ -271,6 +271,7 @@ int main(void)
     assert(fs->read(fs->ctx,h,after,sizeof(after),&got)==CB_FS_OK && got==3 && !memcmp(after,"CBJ",3));
     assert(fs->close(fs->ctx,h)==CB_FS_OK);
     count=0; assert(cb_recover_journal(fs,1,visit,&count,&result)==CB_READER_OK && result.last_sequence==1);
+    assert(result.active_segment==1 && !result.reclaim_pending);
     assert(fs->open(fs->ctx,"journal/000000000002.log",CB_FS_READ,&h)==CB_FS_NOT_FOUND);
     cb_sim_fs_crash(sim);
     assert(fs->open(fs->ctx,"journal/000000000002.log",CB_FS_READ,&h)==CB_FS_NOT_FOUND);

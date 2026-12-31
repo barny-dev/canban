@@ -224,6 +224,29 @@ static void checkpoint_priority(int clock_failure)
     fs->unlink=real_unlink;
     assert(cb_store_close(store)==CB_OK); cb_sim_fs_destroy(sim);
 }
+static void close_pending(void)
+{
+    cb_sim_fs *sim=cb_sim_fs_create(); assert(sim); cb_fs *fs=cb_sim_fs_interface(sim);
+    context ctx={0,0,0}; cb_store_options opts={random_id,&ctx,clock_now,NULL,monotonic,&ctx}; cb_store *store=NULL;
+    cb_command command={0}; cb_commit_result result;
+    assert(cb_store_create(fs,&opts,&store)==CB_OK);
+    command.kind=CB_BOARD_CREATE; command.as.board_create.prefix=SLICE("CB"); command.as.board_create.name=SLICE("One"); command.as.board_create.description=SLICE("");
+    assert(cb_store_execute(store,&command,&result)==CB_OK); char board[33]; memcpy(board,result.primary_id,33); cb_commit_result_free(&result);
+    cb_slice next=SLICE("Two"); memset(&command,0,sizeof(command)); command.kind=CB_BOARD_UPDATE; command.board_id=board; command.as.board_update.name=&next;
+    store->core->writer.size=16u*1024u*1024u;
+    assert(cb_store_execute(store,&command,&result)==CB_OK && result.sequence==2); cb_commit_result_free(&result);
+    real_unlink=fs->unlink; fs->unlink=injected_unlink; fail_unlink=1;
+    assert(cb_store_checkpoint(store)==CB_IO_ERROR && !fail_unlink);
+    fail_unlink=1; assert(cb_store_close(store)==CB_IO_ERROR && !fail_unlink);
+    fs->unlink=real_unlink;
+    assert(cb_store_open(fs,&opts,&store)==CB_OK);
+    int present; uint64_t deadline;
+    assert(cb_store_maintenance_deadline(store,&present,&deadline)==CB_OK && present && deadline==0);
+    assert(cb_store_poll(store)==CB_OK);
+    cb_query q={0}; cb_query_result got; q.kind=CB_GET_BOARD; q.id=board;
+    assert(cb_store_query(store,&q,&got)==CB_OK && got.sequence==2 && strstr(got.json,"Two")); cb_query_result_free(&got);
+    assert(cb_store_close(store)==CB_OK); cb_sim_fs_destroy(sim);
+}
 static void automatic_uncertain_manifest(int power_crash)
 {
     cb_sim_fs *sim=cb_sim_fs_create(); assert(sim); cb_fs *fs=cb_sim_fs_interface(sim);
@@ -357,6 +380,8 @@ static void clock_anomalies(void)
     ctx.now=150; assert(cb_store_poll(store)==CB_OK && frontier(fs)==0);
     ctx.now=130; cb_sim_fs_fail_after(sim,1);
     assert(cb_store_poll(store)==CB_IO_ERROR && !cb_sim_fs_fault_pending(sim));
+    int observed=0; assert(cb_store_take_clock_anomaly(store,&observed)==CB_OK && observed);
+    assert(cb_store_take_clock_anomaly(store,&observed)==CB_OK && !observed);
     assert(cb_store_maintenance_deadline(store,&present,&deadline)==CB_OK && present && deadline==0);
     ctx.fail_clock=1; assert(cb_store_poll(store)==CB_OK && frontier(fs)==1);
     command.as.board_create.prefix=SLICE("CD"); command.as.board_create.name=SLICE("Two");
@@ -369,6 +394,9 @@ static void clock_anomalies(void)
     ctx.fail_clock=0; ctx.now=200; command.as.board_create.prefix=SLICE("CE");
     assert(cb_store_execute(store,&command,&result)==CB_OK && result.sequence==3); cb_commit_result_free(&result);
     ctx.fail_clock=1; assert(cb_store_poll(store)==CB_OK && frontier(fs)==3);
+    ctx.fail_clock=0; ctx.now=300; command.as.board_create.prefix=SLICE("CF");
+    assert(cb_store_execute(store,&command,&result)==CB_OK && result.sequence==4); cb_commit_result_free(&result);
+    ctx.now=299; assert(cb_store_poll(store)==CB_OK && frontier(fs)==4);
     assert(cb_store_close(store)==CB_OK); cb_sim_fs_destroy(sim);
 }
 static void initial_clock_failure(void)
@@ -379,6 +407,7 @@ static void initial_clock_failure(void)
     assert(cb_store_create(fs,&opts,&store)==CB_OK);
     command.kind=CB_BOARD_CREATE; command.as.board_create.prefix=SLICE("CB"); command.as.board_create.name=SLICE("One"); command.as.board_create.description=SLICE("");
     assert(cb_store_execute(store,&command,&result)==CB_OK && result.sequence==1 && result.maintenance_status==CB_IO_ERROR);
+    int observed=0; assert(cb_store_take_clock_anomaly(store,&observed)==CB_OK && observed);
     cb_commit_result_free(&result); assert(fail_random && frontier(fs)==0 && cb_store_health(store)==CB_OK);
     int present; uint64_t deadline;
     assert(cb_store_maintenance_deadline(store,&present,&deadline)==CB_OK && present && deadline==0);
@@ -453,5 +482,5 @@ static void recovery_and_clock(void)
     assert(cb_store_maintenance_deadline(store,&present,&deadline)==CB_OK && !present);
     assert(cb_store_close(store)==CB_OK); cb_sim_fs_destroy(sim);
 }
-int main(void) { run(0); run(1); reclaim_retry(0,0); reclaim_retry(1,0); reclaim_retry(0,1); multi_segment_retry(); checkpoint_priority(0); checkpoint_priority(1); recovery_reclaim(0); recovery_reclaim(1); clock_anomalies(); initial_clock_failure(); recovered_threshold(); close_failures(0); close_failures(1); rotation_close_failure(); recovery_and_clock(); automatic_uncertain_manifest(0); automatic_uncertain_manifest(1); return 0; }
+int main(void) { run(0); run(1); reclaim_retry(0,0); reclaim_retry(1,0); reclaim_retry(0,1); multi_segment_retry(); checkpoint_priority(0); checkpoint_priority(1); close_pending(); recovery_reclaim(0); recovery_reclaim(1); clock_anomalies(); initial_clock_failure(); recovered_threshold(); close_failures(0); close_failures(1); rotation_close_failure(); recovery_and_clock(); automatic_uncertain_manifest(0); automatic_uncertain_manifest(1); return 0; }
 
