@@ -42,6 +42,10 @@ no requests arrive. The eventual daemon must integrate this deadline into its
 event loop. A zero deadline means maintenance is due immediately. Mutations also check the
 deadline and initiate a checkpoint after 100 effective transactions. A commit
 remains successful if later maintenance fails; inspect `maintenance_status`.
+Check `cb_store_health` after an error: retry maintenance with backoff when it
+returns `CB_OK`, or close and reopen when it returns `CB_REOPEN_REQUIRED`.
+`CB_CORRUPT` reports corruption. The deadline API returns these terminal health
+statuses without scheduling another timer.
 A commit returning `CB_OUTCOME_UNKNOWN` may have taken effect: do not retry it
 blindly; close and reopen to recover.
 

@@ -288,3 +288,23 @@ The simulator does not prove all real filesystem failure combinations. The
 Windows storage adapter remains deferred. Exact-head CI is required; Stage 01
 final acceptance and independent task 4 review remain outstanding.
 
+### Task 4 targeted corrections, round 01 (pending independent review)
+
+Recovery propagates validated covered sealed segments to the owner as immediate
+reclaim work, after the open durability barrier (R05). Scheduling tracks the
+last observed monotonic time during a dirty interval; clock failures, overflow,
+and observed regression attempt immediate checkpointing and leave an immediate
+deadline on safe failure (C01). `cb_store_health` distinguishes retryable
+maintenance from reopen-required and corrupt states; terminal health suppresses
+the timer without changing committed command outcomes (C02). Close and unlock
+consume handles even on error, and failed rotation does not close an already
+consumed old handle again (C03).
+
+`test_store_schedule` exercises process-only and power-crash recovery of
+reclaim work, clock regression, clock failure, uncertain manifest health,
+same-process reopening after close errors, and a multi-segment idle retry with
+newer dirty writes and crash/reopen image comparison (C04). Journal writer and
+simulator tests also check consumed handles; ambiguous-append tests check the
+reopen signal. These corrections and their exact-head CI await independent
+review; they do not represent Stage 01 final acceptance.
+

@@ -36,9 +36,12 @@ static cb_status init_store(cb_fs *fs,const cb_store_options *options,cb_store *
     cb_store_open_status s=create?cb_store_create_core(fs,options->random,options->random_ctx,&store->core)
                                  :cb_store_open_core(fs,&store->core);
     if (s!=CB_OPEN_OK) { free(store); return open_status(s); }
+    store->reclaim_pending=store->core->reclaim_pending;
     if (store->core->writer.sequence>store->core->manifest.checkpoint_sequence) {
         store->dirty_transactions=store->core->writer.sequence-store->core->manifest.checkpoint_sequence;
-        if (options->monotonic(options->monotonic_ctx,&store->dirty_since)==CB_FS_OK) store->dirty_since_valid=1;
+        if (options->monotonic(options->monotonic_ctx,&store->dirty_since)==CB_FS_OK) {
+            store->dirty_since_valid=1; store->last_clock=store->dirty_since;
+        }
     }
     *out=store; return CB_OK;
 }
@@ -67,7 +70,7 @@ cb_status cb_store_execute(cb_store *s,const cb_command *command,cb_commit_resul
 {
     if (out) memset(out,0,sizeof(*out));
     if (!s || !s->core || !command || !out) return CB_INVALID_ARGUMENT;
-    if (s->degraded) return CB_IO_ERROR;
+    if (s->degraded) return s->degraded==2?CB_CORRUPT:CB_IO_ERROR;
     if (s->core->writer.poisoned) return CB_OUTCOME_UNKNOWN;
     cb_plan *plan=NULL; uint64_t actual=0; cb_plan_status status;
     cb_store_core *core=s->core; const cb_store_options *o=&s->options;
@@ -107,8 +110,10 @@ cb_status cb_store_execute(cb_store *s,const cb_command *command,cb_commit_resul
     if (status!=CB_PLAN_OK) { cb_commit_result_free(out); return plan_status(status); }
     out->sequence=result.sequence; out->no_op=result.no_op; memcpy(out->primary_id,result.primary_id,33);
     if (!result.no_op) {
-        if (!s->dirty_transactions)
+        if (!s->dirty_transactions) {
             s->dirty_since_valid=s->options.monotonic(s->options.monotonic_ctx,&s->dirty_since)==CB_FS_OK;
+            if (s->dirty_since_valid) s->last_clock=s->dirty_since;
+        }
         if (s->dirty_transactions<UINT64_MAX) ++s->dirty_transactions;
     }
     out->maintenance_status=cb_store_poll(s);

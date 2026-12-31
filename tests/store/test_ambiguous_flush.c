@@ -36,6 +36,9 @@ static void run(int mode)
     } else if (mode==2) cb_sim_fs_fail_next_write_after_effect(sim);
     else cb_sim_fs_fail_next_flush_after_effect(sim);
     assert(cb_store_execute(store,&command,&result)==CB_OUTCOME_UNKNOWN);
+    int present=1; uint64_t deadline=1;
+    assert(cb_store_health(store)==CB_REOPEN_REQUIRED);
+    assert(cb_store_maintenance_deadline(store,&present,&deadline)==CB_REOPEN_REQUIRED && !present && !deadline);
     if (mode==1) assert(cb_sim_fs_capacity_faults(sim)==1);
     else assert(!cb_sim_fs_after_effect_pending(sim) && cb_sim_fs_capacity_faults(sim)==0);
     assert(cb_store_execute(store,&command,&result)==CB_OUTCOME_UNKNOWN);

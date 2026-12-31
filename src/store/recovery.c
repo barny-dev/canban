@@ -94,6 +94,9 @@ cb_reader_status cb_recover_journal(cb_fs *fs,uint64_t checkpoint,cb_reader_visi
         }
         if (fs->close(fs->ctx,h)!=CB_FS_OK && s==CB_READER_OK) s=CB_READER_IO;
         if (s!=CB_READER_OK) { result=s==CB_READER_TORN || s==CB_READER_FINAL_CHECKSUM ? CB_READER_CORRUPT : s; goto done; }
+        /* Only a successfully validated successor proves the preceding
+         * segment is sealed. A torn last header leaves its predecessor active. */
+        if (previous_id && previous_last<=checkpoint) out->reclaim_pending=1;
         previous_id=segment; previous_first=first; previous_last=read_result.last_sequence;
         out->active_segment=segment; out->active_size=read_result.valid_bytes;
         out->last_sequence=previous_last>checkpoint?previous_last:checkpoint;

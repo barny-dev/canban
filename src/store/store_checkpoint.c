@@ -172,14 +172,14 @@ cb_status cb_store_checkpoint(cb_store *s)
 {
     if (!s || !s->core) return CB_INVALID_ARGUMENT;
     if (s->core->writer.poisoned) return CB_OUTCOME_UNKNOWN;
-    if (s->degraded) return CB_IO_ERROR;
+    if (s->degraded) return s->degraded==2?CB_CORRUPT:CB_IO_ERROR;
     cb_fs *fs=s->core->fs; if (!fs->rmdir) return CB_INVALID_ARGUMENT;
     cb_state *snapshot=cb_state_create(); if (!snapshot) return CB_INTERNAL;
     cb_owned_temps temps={0}; cb_load_status load=cb_snapshot_load(fs,snapshot,&temps);
     cb_state_destroy(snapshot);
     if (load!=CB_LOAD_OK) {
         cb_owned_temps_free(&temps);
-        if (load==CB_LOAD_CORRUPT) s->degraded=1;
+        if (load==CB_LOAD_CORRUPT) s->degraded=2;
         return load==CB_LOAD_CORRUPT?CB_CORRUPT:load==CB_LOAD_NO_MEMORY?CB_INTERNAL:CB_IO_ERROR;
     }
     if (cb_snapshot_clean_temps(fs,&temps)!=CB_LOAD_OK) { cb_owned_temps_free(&temps); return CB_IO_ERROR; }
@@ -205,7 +205,7 @@ cb_status cb_store_checkpoint(cb_store *s)
             result=cs==CB_CHECKPOINT_INVALID?CB_INTERNAL:CB_IO_ERROR;
         }
     }
-    if (result==CB_CORRUPT) s->degraded=1;
+    if (result==CB_CORRUPT) s->degraded=2;
     free_steps(&steps); free(segments.v); free(disk.boards); free(disk.cards); return result;
 }
 /* Retry only reclamation already covered by the durable manifest. Sync even
@@ -229,7 +229,7 @@ static cb_status retry_reclaim(cb_store *s)
     }
     free(segments.v);
     if (result==CB_OK) s->reclaim_pending=0;
-    if (result==CB_CORRUPT) s->degraded=1;
+    if (result==CB_CORRUPT) s->degraded=2;
     return result;
 }
 cb_status cb_store_close(cb_store *s)
@@ -246,23 +246,38 @@ cb_status cb_store_close(cb_store *s)
 cb_status cb_store_poll(cb_store *s)
 {
     if (!s || !s->core) return CB_INVALID_ARGUMENT;
-    if (s->degraded) return CB_IO_ERROR;
+    if (s->degraded) return s->degraded==2?CB_CORRUPT:CB_IO_ERROR;
     if (s->core->writer.poisoned) return CB_OUTCOME_UNKNOWN;
     if (!s->dirty_transactions) return s->reclaim_pending?retry_reclaim(s):CB_OK;
     if (s->dirty_transactions>=CB_CHECKPOINT_TRANSACTION_LIMIT) return cb_store_checkpoint(s);
+    if (!s->dirty_since_valid || s->dirty_since>UINT64_MAX-CB_CHECKPOINT_DELAY_SECONDS)
+        return cb_store_checkpoint(s);
     uint64_t now=0;
-    if (s->options.monotonic(s->options.monotonic_ctx,&now)!=CB_FS_OK) return CB_IO_ERROR;
+    if (s->options.monotonic(s->options.monotonic_ctx,&now)!=CB_FS_OK) {
+        s->dirty_since_valid=0; return cb_store_checkpoint(s);
+    }
     /* A failed clock read at the clean-to-dirty transition or a clock that
      * moved backwards leaves the true deadline unknown. Checkpoint now. */
-    if (!s->dirty_since_valid || now<s->dirty_since ||
-        s->dirty_since>UINT64_MAX-CB_CHECKPOINT_DELAY_SECONDS) return cb_store_checkpoint(s);
+    if (now<s->last_clock) { s->dirty_since_valid=0; return cb_store_checkpoint(s); }
+    s->last_clock=now;
     if (now-s->dirty_since>=CB_CHECKPOINT_DELAY_SECONDS) return cb_store_checkpoint(s);
     return s->reclaim_pending?retry_reclaim(s):CB_OK;
+}
+
+cb_status cb_store_health(const cb_store *s)
+{
+    if (!s || !s->core) return CB_INVALID_ARGUMENT;
+    if (s->degraded==2) return CB_CORRUPT;
+    if (s->degraded || s->core->writer.poisoned) return CB_REOPEN_REQUIRED;
+    return CB_OK;
 }
 
 cb_status cb_store_maintenance_deadline(const cb_store *s,int *present,uint64_t *deadline)
 {
     if (!s || !s->core || !present || !deadline) return CB_INVALID_ARGUMENT;
+    *present=0; *deadline=0;
+    cb_status health=cb_store_health(s);
+    if (health!=CB_OK) return health;
     *present=s->dirty_transactions!=0 || s->reclaim_pending;
     *deadline=0;
     if (*present && !s->reclaim_pending && s->dirty_since_valid &&

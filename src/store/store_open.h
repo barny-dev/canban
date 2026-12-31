@@ -15,6 +15,7 @@ typedef struct cb_store_core {
     cb_manifest manifest;
     cb_state *state;
     cb_journal_writer writer;
+    int reclaim_pending;
 } cb_store_core;
 /* fs must remain alive until cb_store_abort. This internal lifecycle API does
  * not yet provide a checkpointing close or external query/command interface. */

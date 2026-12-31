@@ -19,7 +19,18 @@
   A reclaim-only failure leaves an immediate maintenance deadline; the owner
   should retry with backoff on persistent errors. The durable checkpoint stays
   valid and the retry does not rewrite snapshots. A materialization or uncertain
-  manifest failure requires closing and reopening before further writes.
+  manifest failure requires closing and reopening before further writes. Check
+  `cb_store_health` after an error: `CB_REOPEN_REQUIRED` requests close and
+  reopen, `CB_CORRUPT` reports corruption, and `CB_OK` allows retry with
+  backoff. The deadline API returns the health status without a timer when the
+  store cannot safely retry. Never transparently retry an ambiguous command.
+  Deadlines use absolute monotonic seconds, with zero meaning immediately due.
+  A clock read failure, overflow or observed regression causes an immediate
+  checkpoint attempt; a safe failure leaves it immediately due. Clock changes
+  between observations and elapsed time while closed cannot be reconstructed.
+  Recovery schedules reclaim for validated, covered sealed segments after its
+  durability barrier. A successful no-op may service already-due maintenance;
+  it does not itself mutate data or advance the transaction count or sequence.
 
 ## macOS CI capacity (2026-12-28)
 

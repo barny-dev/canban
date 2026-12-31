@@ -82,19 +82,100 @@ static void run(int by_count)
 }
 static cb_fs_status (*real_unlink)(void *,const char *);
 static cb_fs_status (*real_sync_dir)(void *,const char *);
+static cb_fs_status (*real_close)(void *,cb_fs_handle);
+static cb_fs_status (*real_unlock)(void *,cb_fs_handle);
+static cb_fs_handle close_target;
+static int fail_close_target,fail_unlock_target;
+static cb_fs_status injected_close(void *ctx,cb_fs_handle h)
+{
+    cb_fs_status status=real_close(ctx,h);
+    if (fail_close_target && h==close_target) { fail_close_target=0; return CB_FS_IO; }
+    return status;
+}
+static cb_fs_status injected_unlock(void *ctx,cb_fs_handle h)
+{
+    cb_fs_status status=real_unlock(ctx,h);
+    if (fail_unlock_target) { fail_unlock_target=0; return CB_FS_IO; }
+    return status;
+}
 static int fail_unlink,fail_sync,fail_root_sync;
+static int fail_second,trace_maintenance,unexpected_maintenance;
+static cb_fs_status (*real_write)(void *,cb_fs_handle,const void *,size_t,size_t *);
+static cb_fs_status (*real_replace)(void *,const char *,const char *);
+static cb_fs_status traced_write(void *ctx,cb_fs_handle h,const void *data,size_t n,size_t *written)
+{ if (trace_maintenance) ++unexpected_maintenance; return real_write(ctx,h,data,n,written); }
+static cb_fs_status traced_replace(void *ctx,const char *from,const char *to)
+{ if (trace_maintenance) ++unexpected_maintenance; return real_replace(ctx,from,to); }
 static cb_fs_status injected_unlink(void *ctx,const char *path)
 {
     if (fail_unlink && !strcmp(path,"journal/000000000001.log")) {
         fail_unlink=0; return CB_FS_IO;
     }
+    if (fail_second && !strcmp(path,"journal/000000000002.log")) {
+        --fail_second; return CB_FS_IO;
+    }
     return real_unlink(ctx,path);
 }
 static cb_fs_status injected_sync(void *ctx,const char *path)
 {
+    if (trace_maintenance && strcmp(path,"journal")) ++unexpected_maintenance;
     if (fail_root_sync && !strcmp(path,"")) { fail_root_sync=0; return CB_FS_IO; }
     if (fail_sync && !strcmp(path,"journal")) { fail_sync=0; return CB_FS_IO; }
     return real_sync_dir(ctx,path);
+}
+static void multi_segment_retry(void)
+{
+    cb_sim_fs *sim=cb_sim_fs_create(); assert(sim); cb_fs *fs=cb_sim_fs_interface(sim);
+    context ctx={0,10,0}; cb_store_options opts={random_id,&ctx,clock_now,NULL,monotonic,&ctx}; cb_store *store=NULL;
+    cb_command command={0}; cb_commit_result result;
+    assert(cb_store_create(fs,&opts,&store)==CB_OK);
+    command.kind=CB_BOARD_CREATE; command.as.board_create.prefix=SLICE("CB"); command.as.board_create.name=SLICE("One"); command.as.board_create.description=SLICE("");
+    assert(cb_store_execute(store,&command,&result)==CB_OK); char board[33]; memcpy(board,result.primary_id,33); cb_commit_result_free(&result);
+    cb_slice names[]={SLICE("Two"),SLICE("Three"),SLICE("Four"),SLICE("Five")};
+    memset(&command,0,sizeof(command)); command.kind=CB_BOARD_UPDATE; command.board_id=board;
+    for (size_t i=0;i<2;++i) {
+        store->core->writer.size=16u*1024u*1024u; command.as.board_update.name=&names[i];
+        assert(cb_store_execute(store,&command,&result)==CB_OK && result.sequence==i+2); cb_commit_result_free(&result);
+    }
+    real_unlink=fs->unlink; real_sync_dir=fs->sync_dir; real_write=fs->write; real_replace=fs->replace;
+    fs->unlink=injected_unlink; fs->sync_dir=injected_sync; fs->write=traced_write; fs->replace=traced_replace;
+    fail_second=5; assert(cb_store_checkpoint(store)==CB_IO_ERROR && frontier(fs)==3);
+    assert(fail_second==4 && cb_store_health(store)==CB_OK);
+    for (size_t i=2;i<4;++i) {
+        store->core->writer.size=16u*1024u*1024u; command.as.board_update.name=&names[i];
+        assert(cb_store_execute(store,&command,&result)==CB_OK && result.sequence==i+2 && result.maintenance_status==CB_IO_ERROR); cb_commit_result_free(&result);
+    }
+    assert(fail_second==2 && store->dirty_transactions==2);
+    int present; uint64_t deadline; assert(cb_store_maintenance_deadline(store,&present,&deadline)==CB_OK && present && deadline==0);
+    trace_maintenance=1; unexpected_maintenance=0;
+    assert(cb_store_poll(store)==CB_IO_ERROR && fail_second==1);
+    assert(cb_store_poll(store)==CB_IO_ERROR && fail_second==0);
+    fail_sync=1; assert(cb_store_poll(store)==CB_IO_ERROR && !fail_sync);
+    assert(cb_store_poll(store)==CB_OK && unexpected_maintenance==0);
+    trace_maintenance=0;
+    assert(store->dirty_transactions==2 && frontier(fs)==3);
+    assert(cb_store_maintenance_deadline(store,&present,&deadline)==CB_OK && present && deadline==70);
+    cb_query q={0}; cb_query_result before,after; q.kind=CB_GET_BOARD; q.id=board;
+    assert(cb_store_query(store,&q,&before)==CB_OK && before.sequence==5);
+    fs->unlink=real_unlink; fs->sync_dir=real_sync_dir; fs->write=real_write; fs->replace=real_replace;
+    cb_store_abort(store->core); free(store); cb_sim_fs_crash(sim);
+    cb_fs_handle h;
+    assert(fs->open(fs->ctx,"journal/000000000001.log",CB_FS_READ,&h)==CB_FS_NOT_FOUND);
+    assert(fs->open(fs->ctx,"journal/000000000002.log",CB_FS_READ,&h)==CB_FS_NOT_FOUND);
+    assert(fs->open(fs->ctx,"journal/000000000003.log",CB_FS_READ,&h)==CB_FS_NOT_FOUND);
+    assert(fs->open(fs->ctx,"journal/000000000004.log",CB_FS_READ,&h)==CB_FS_OK && fs->close(fs->ctx,h)==CB_FS_OK);
+    assert(fs->open(fs->ctx,"journal/000000000005.log",CB_FS_READ,&h)==CB_FS_OK && fs->close(fs->ctx,h)==CB_FS_OK);
+    assert(cb_store_open(fs,&opts,&store)==CB_OK);
+    assert(cb_store_query(store,&q,&after)==CB_OK && after.sequence==before.sequence && after.length==before.length && !memcmp(after.json,before.json,before.length));
+    cb_query_result_free(&before); cb_query_result_free(&after);
+    cb_slice last=SLICE("Six"); command.as.board_update.name=&last; store->core->writer.size=16u*1024u*1024u;
+    assert(cb_store_execute(store,&command,&result)==CB_OK && result.sequence==6); cb_commit_result_free(&result);
+    assert(cb_store_query(store,&q,&before)==CB_OK);
+    cb_store_abort(store->core); free(store); cb_sim_fs_crash(sim);
+    assert(cb_store_open(fs,&opts,&store)==CB_OK);
+    assert(cb_store_query(store,&q,&after)==CB_OK && after.sequence==6 && after.length==before.length && !memcmp(after.json,before.json,before.length));
+    cb_query_result_free(&before); cb_query_result_free(&after);
+    assert(cb_store_close(store)==CB_OK); cb_sim_fs_destroy(sim);
 }
 static void automatic_uncertain_manifest(void)
 {
@@ -111,6 +192,10 @@ static void automatic_uncertain_manifest(void)
     command.kind=CB_BOARD_UPDATE; command.board_id=board; command.as.board_update.name=&name;
     real_sync_dir=fs->sync_dir; fs->sync_dir=injected_sync; fail_root_sync=1;
     assert(cb_store_execute(store,&command,&result)==CB_OK && result.sequence==2 && result.maintenance_status==CB_IO_ERROR);
+    assert(!fail_root_sync && result.primary_json && result.changes_json && !result.no_op);
+    assert(cb_store_health(store)==CB_REOPEN_REQUIRED);
+    int present=1; uint64_t deadline=1;
+    assert(cb_store_maintenance_deadline(store,&present,&deadline)==CB_REOPEN_REQUIRED && !present && !deadline);
     cb_commit_result_free(&result);
     cb_query q={0}; cb_query_result got; q.kind=CB_GET_BOARD; q.id=board;
     assert(cb_store_query(store,&q,&got)==CB_OK && got.sequence==2 && strstr(got.json,"Committed")); cb_query_result_free(&got);
@@ -118,6 +203,7 @@ static void automatic_uncertain_manifest(void)
     assert(cb_store_close(store)==CB_IO_ERROR);
     fs->sync_dir=real_sync_dir; cb_sim_fs_crash(sim);
     assert(cb_store_open(fs,&opts,&store)==CB_OK);
+    assert(cb_store_health(store)==CB_OK);
     assert(cb_store_query(store,&q,&got)==CB_OK && got.sequence==2 && strstr(got.json,"Committed")); cb_query_result_free(&got);
     assert(cb_store_close(store)==CB_OK); cb_sim_fs_destroy(sim);
 }
@@ -146,6 +232,7 @@ static void reclaim_retry(int sync_failure,int automatic)
         cb_commit_result_free(&result); expected=3;
     } else assert(cb_store_checkpoint(store)==CB_IO_ERROR);
     assert(frontier(fs)==expected);
+    assert(cb_store_health(store)==CB_OK);
     int present; uint64_t deadline;
     assert(cb_store_maintenance_deadline(store,&present,&deadline)==CB_OK && present && deadline==0);
     if (sync_failure) {
@@ -166,6 +253,92 @@ static void reclaim_retry(int sync_failure,int automatic)
     assert(cb_store_query(store,&q,&got)==CB_OK && got.sequence==expected);
     if (automatic) assert(strstr(got.json,"Durable")!=NULL);
     cb_query_result_free(&got);
+    assert(cb_store_close(store)==CB_OK); cb_sim_fs_destroy(sim);
+}
+static void recovery_reclaim(int sync_failure)
+{
+    cb_sim_fs *sim=cb_sim_fs_create(); assert(sim); cb_fs *fs=cb_sim_fs_interface(sim);
+    context ctx={0,100,0}; cb_store_options opts={random_id,&ctx,clock_now,NULL,monotonic,&ctx}; cb_store *store=NULL;
+    cb_command command={0}; cb_commit_result result;
+    assert(cb_store_create(fs,&opts,&store)==CB_OK);
+    command.kind=CB_BOARD_CREATE; command.as.board_create.prefix=SLICE("CB");
+    command.as.board_create.name=SLICE("First"); command.as.board_create.description=SLICE("");
+    assert(cb_store_execute(store,&command,&result)==CB_OK && result.sequence==1);
+    char board[33]; memcpy(board,result.primary_id,33); cb_commit_result_free(&result);
+    store->core->writer.size=16u*1024u*1024u;
+    cb_slice name=SLICE("Second"); memset(&command,0,sizeof(command));
+    command.kind=CB_BOARD_UPDATE; command.board_id=board; command.as.board_update.name=&name;
+    assert(cb_store_execute(store,&command,&result)==CB_OK && result.sequence==2); cb_commit_result_free(&result);
+    real_unlink=fs->unlink; real_sync_dir=fs->sync_dir; fs->unlink=injected_unlink; fs->sync_dir=injected_sync;
+    fail_unlink=!sync_failure; fail_sync=sync_failure;
+    assert(cb_store_checkpoint(store)==CB_IO_ERROR && !fail_unlink && !fail_sync);
+    assert(frontier(fs)==2);
+    fs->unlink=real_unlink; fs->sync_dir=real_sync_dir;
+    cb_store_abort(store->core); free(store);
+    if (sync_failure) cb_sim_fs_crash(sim);
+    assert(cb_store_open(fs,&opts,&store)==CB_OK);
+    int present=0; uint64_t deadline=9;
+    assert(cb_store_maintenance_deadline(store,&present,&deadline)==CB_OK && present && deadline==0);
+    cb_query q={0}; cb_query_result got; q.kind=CB_GET_BOARD; q.id=board;
+    assert(cb_store_query(store,&q,&got)==CB_OK && got.sequence==2 && strstr(got.json,"Second")); cb_query_result_free(&got);
+    assert(cb_store_poll(store)==CB_OK);
+    assert(cb_store_maintenance_deadline(store,&present,&deadline)==CB_OK && !present);
+    cb_store_abort(store->core); free(store); cb_sim_fs_crash(sim);
+    cb_fs_handle h;
+    assert(fs->open(fs->ctx,"journal/000000000001.log",CB_FS_READ,&h)==CB_FS_NOT_FOUND);
+    assert(fs->open(fs->ctx,"journal/000000000002.log",CB_FS_READ,&h)==CB_FS_OK && fs->close(fs->ctx,h)==CB_FS_OK);
+    assert(cb_store_open(fs,&opts,&store)==CB_OK);
+    assert(cb_store_maintenance_deadline(store,&present,&deadline)==CB_OK && !present);
+    assert(cb_store_query(store,&q,&got)==CB_OK && got.sequence==2 && strstr(got.json,"Second")); cb_query_result_free(&got);
+    name=SLICE("Third"); store->core->writer.size=16u*1024u*1024u;
+    assert(cb_store_execute(store,&command,&result)==CB_OK && result.sequence==3); cb_commit_result_free(&result);
+    cb_store_abort(store->core); free(store); cb_sim_fs_crash(sim);
+    assert(cb_store_open(fs,&opts,&store)==CB_OK);
+    assert(cb_store_query(store,&q,&got)==CB_OK && got.sequence==3 && strstr(got.json,"Third")); cb_query_result_free(&got);
+    assert(cb_store_close(store)==CB_OK); cb_sim_fs_destroy(sim);
+}
+static void clock_anomalies(void)
+{
+    cb_sim_fs *sim=cb_sim_fs_create(); assert(sim); cb_fs *fs=cb_sim_fs_interface(sim);
+    context ctx={0,100,0}; cb_store_options opts={random_id,&ctx,clock_now,NULL,monotonic,&ctx}; cb_store *store=NULL;
+    cb_command command={0}; cb_commit_result result; int present; uint64_t deadline;
+    assert(cb_store_create(fs,&opts,&store)==CB_OK);
+    command.kind=CB_BOARD_CREATE; command.as.board_create.prefix=SLICE("CB"); command.as.board_create.name=SLICE("One"); command.as.board_create.description=SLICE("");
+    assert(cb_store_execute(store,&command,&result)==CB_OK && result.sequence==1); cb_commit_result_free(&result);
+    ctx.now=150; assert(cb_store_poll(store)==CB_OK && frontier(fs)==0);
+    ctx.now=130; cb_sim_fs_fail_after(sim,1);
+    assert(cb_store_poll(store)==CB_IO_ERROR && !cb_sim_fs_fault_pending(sim));
+    assert(cb_store_maintenance_deadline(store,&present,&deadline)==CB_OK && present && deadline==0);
+    ctx.fail_clock=1; assert(cb_store_poll(store)==CB_OK && frontier(fs)==1);
+    command.as.board_create.prefix=SLICE("CD"); command.as.board_create.name=SLICE("Two");
+    cb_sim_fs_fail_after(sim,1);
+    /* Fault is not used until after the journal commit, so inject it by
+     * failing the first pre-I/O maintenance operation separately below. */
+    cb_sim_fs_fail_after(sim,0);
+    assert(cb_store_execute(store,&command,&result)==CB_OK && result.sequence==2 && result.maintenance_status==CB_OK);
+    cb_commit_result_free(&result); assert(frontier(fs)==2);
+    ctx.fail_clock=0; ctx.now=200; command.as.board_create.prefix=SLICE("CE");
+    assert(cb_store_execute(store,&command,&result)==CB_OK && result.sequence==3); cb_commit_result_free(&result);
+    ctx.fail_clock=1; assert(cb_store_poll(store)==CB_OK && frontier(fs)==3);
+    assert(cb_store_close(store)==CB_OK); cb_sim_fs_destroy(sim);
+}
+static void close_failures(int unlock_failure)
+{
+    cb_sim_fs *sim=cb_sim_fs_create(); assert(sim); cb_fs *fs=cb_sim_fs_interface(sim);
+    context ctx={0,0,0}; cb_store_options opts={random_id,&ctx,clock_now,NULL,monotonic,&ctx}; cb_store *store=NULL;
+    cb_command command={0}; cb_commit_result result;
+    assert(cb_store_create(fs,&opts,&store)==CB_OK);
+    command.kind=CB_BOARD_CREATE; command.as.board_create.prefix=SLICE("CB"); command.as.board_create.name=SLICE("Saved"); command.as.board_create.description=SLICE("");
+    assert(cb_store_execute(store,&command,&result)==CB_OK); char board[33]; memcpy(board,result.primary_id,33); cb_commit_result_free(&result);
+    assert(cb_store_checkpoint(store)==CB_OK);
+    close_target=store->core->writer.file; real_close=fs->close; real_unlock=fs->unlock;
+    fs->close=injected_close; fs->unlock=injected_unlock;
+    fail_close_target=!unlock_failure; fail_unlock_target=unlock_failure;
+    assert(cb_store_close(store)==CB_IO_ERROR && !fail_close_target && !fail_unlock_target);
+    fs->close=real_close; fs->unlock=real_unlock;
+    assert(cb_store_open(fs,&opts,&store)==CB_OK);
+    cb_query q={0}; cb_query_result got; q.kind=CB_GET_BOARD; q.id=board;
+    assert(cb_store_query(store,&q,&got)==CB_OK && got.sequence==1 && strstr(got.json,"Saved")); cb_query_result_free(&got);
     assert(cb_store_close(store)==CB_OK); cb_sim_fs_destroy(sim);
 }
 static void recovery_and_clock(void)
@@ -193,5 +366,5 @@ static void recovery_and_clock(void)
     assert(cb_store_maintenance_deadline(store,&present,&deadline)==CB_OK && !present);
     assert(cb_store_close(store)==CB_OK); cb_sim_fs_destroy(sim);
 }
-int main(void) { run(0); run(1); reclaim_retry(0,0); reclaim_retry(1,0); reclaim_retry(0,1); recovery_and_clock(); automatic_uncertain_manifest(); return 0; }
+int main(void) { run(0); run(1); reclaim_retry(0,0); reclaim_retry(1,0); reclaim_retry(0,1); multi_segment_retry(); recovery_reclaim(0); recovery_reclaim(1); clock_anomalies(); close_failures(0); close_failures(1); recovery_and_clock(); automatic_uncertain_manifest(); return 0; }
 

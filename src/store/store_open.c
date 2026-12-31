@@ -76,6 +76,7 @@ static cb_store_open_status open_locked(cb_fs *fs,cb_fs_handle lock,cb_store_cor
         (void)fs->close(fs->ctx,h); result=CB_OPEN_CORRUPT; goto fail;
     }
     store->fs=fs; store->lock=lock; store->manifest=manifest; store->state=state;
+    store->reclaim_pending=recovered.reclaim_pending;
     cb_owned_temps_free(&temps); *out=store; return CB_OPEN_OK;
 fail:
     cb_owned_temps_free(&temps); cb_state_destroy(state); free(store); (void)fs->unlock(fs->ctx,lock); return result;
