@@ -347,10 +347,11 @@ static void recovery_reclaim(int sync_failure)
     assert(frontier(fs)==2);
     fs->unlink=real_unlink; fs->sync_dir=real_sync_dir;
     cb_store_abort(store->core); free(store);
-    if (sync_failure) cb_sim_fs_crash(sim);
+    if (sync_failure==1) cb_sim_fs_crash(sim);
     assert(cb_store_open(fs,&opts,&store)==CB_OK);
     int present=0; uint64_t deadline=9;
-    assert(cb_store_maintenance_deadline(store,&present,&deadline)==CB_OK && present && deadline==0);
+    assert(cb_store_maintenance_deadline(store,&present,&deadline)==CB_OK);
+    if (sync_failure==2) assert(!present); else assert(present && deadline==0);
     cb_query q={0}; cb_query_result got; q.kind=CB_GET_BOARD; q.id=board;
     assert(cb_store_query(store,&q,&got)==CB_OK && got.sequence==2 && strstr(got.json,"Second")); cb_query_result_free(&got);
     assert(cb_store_poll(store)==CB_OK);
@@ -442,6 +443,7 @@ static void rotation_close_failure(void)
     assert(cb_store_create(fs,&opts,&store)==CB_OK);
     command.kind=CB_BOARD_CREATE; command.as.board_create.prefix=SLICE("CB"); command.as.board_create.name=SLICE("Saved"); command.as.board_create.description=SLICE("");
     assert(cb_store_execute(store,&command,&result)==CB_OK); char board[33]; memcpy(board,result.primary_id,33); cb_commit_result_free(&result);
+    assert(cb_store_checkpoint(store)==CB_OK && !store->dirty_transactions);
     close_target=store->core->writer.file; real_close=fs->close; fs->close=injected_close; fail_close_target=1;
     store->core->writer.size=16u*1024u*1024u;
     cb_slice name=SLICE("Pending"); memset(&command,0,sizeof(command)); command.kind=CB_BOARD_UPDATE;
@@ -482,5 +484,5 @@ static void recovery_and_clock(void)
     assert(cb_store_maintenance_deadline(store,&present,&deadline)==CB_OK && !present);
     assert(cb_store_close(store)==CB_OK); cb_sim_fs_destroy(sim);
 }
-int main(void) { run(0); run(1); reclaim_retry(0,0); reclaim_retry(1,0); reclaim_retry(0,1); multi_segment_retry(); checkpoint_priority(0); checkpoint_priority(1); close_pending(); recovery_reclaim(0); recovery_reclaim(1); clock_anomalies(); initial_clock_failure(); recovered_threshold(); close_failures(0); close_failures(1); rotation_close_failure(); recovery_and_clock(); automatic_uncertain_manifest(0); automatic_uncertain_manifest(1); return 0; }
+int main(void) { run(0); run(1); reclaim_retry(0,0); reclaim_retry(1,0); reclaim_retry(0,1); multi_segment_retry(); checkpoint_priority(0); checkpoint_priority(1); close_pending(); recovery_reclaim(0); recovery_reclaim(1); recovery_reclaim(2); clock_anomalies(); initial_clock_failure(); recovered_threshold(); close_failures(0); close_failures(1); rotation_close_failure(); recovery_and_clock(); automatic_uncertain_manifest(0); automatic_uncertain_manifest(1); return 0; }
 
