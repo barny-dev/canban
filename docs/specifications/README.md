@@ -1,5 +1,7 @@
 # Specifications
 
+These repository-versioned design and stage documents are the single canonical specification source. Earlier external copies are historical migration inputs, not a separately maintained authority.
+
 These documents record the intended and accepted project contracts. Changes to them are reviewed in Git alongside the affected implementation where practical. The [design](design.md) describes the project direction; the stage documents specify detailed requirements. Approved narrower stage refinements take precedence over general illustrative sketches. Examples for planned stages are designs, not runnable features.
 
 | Document | Purpose | Status |

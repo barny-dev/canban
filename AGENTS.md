@@ -1,6 +1,7 @@
 # Implementation guidance
 
-- Before changing behavior, read the relevant [repository specifications](docs/specifications/README.md) at the appropriate revision and affected implementation references. Task-specific prompts do not supersede accepted specifications without an explicit owner-approved decision; resolve conflicts through the owner-approved change process. Record approved specification changes in the same PR where practical; never silently change accepted product intent to fit code.
+- Before changing behavior, read the relevant [repository specifications](docs/specifications/README.md) at the appropriate revision and affected implementation references. The repository-versioned design and stage documents are the single canonical specification source; earlier external copies are historical migration inputs, not a separately maintained authority. Task-specific prompts do not supersede accepted specifications without an explicit owner-approved decision; resolve conflicts through the owner-approved change process. Record approved specification changes in the same PR where practical; never silently change accepted product intent to fit code.
+- Keep private source locations, task prompts, credentials, personal or secret material and internal work logs out of tracked documentation, public PR descriptions and reports intended for publication.
 - Restrict changes to the assigned stage and respect existing architectural boundaries.
 - Isolate platform-dependent functionality behind platform interfaces; avoid global mutable state.
 - Document intentionally deferred work in `docs/FOLLOWUPS.md` if necessary.
