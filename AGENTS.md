@@ -1,6 +1,7 @@
 # Implementation guidance
 
-- Consult the relevant canonical specifications supplied through owner-provided task context before implementation; do not expose private source locations in tracked files.
+- Before changing behavior, read the relevant [repository specifications](docs/specifications/README.md) at the appropriate revision and affected implementation references. The repository-versioned design and stage documents are the single canonical specification source; earlier external copies are historical migration inputs, not a separately maintained authority. Task-specific prompts do not supersede accepted specifications without an explicit owner-approved decision; resolve conflicts through the owner-approved change process. Record approved specification changes in the same PR where practical; never silently change accepted product intent to fit code.
+- Keep private source locations, task prompts, credentials, personal or secret material and internal work logs out of tracked documentation, public PR descriptions and reports intended for publication.
 - Restrict changes to the assigned stage and respect existing architectural boundaries.
 - Isolate platform-dependent functionality behind platform interfaces; avoid global mutable state.
 - Document intentionally deferred work in `docs/FOLLOWUPS.md` if necessary.
@@ -85,4 +86,8 @@ Include:
 
 ## Documentation maintenance
 
-Keep README status and roadmap, public implementation and interface/format contracts, limits and follow-ups consistent with changed code and accepted design. Distinguish planned work from shipped behavior. Check links and examples and substantiate claims against the implementation and tests. Archive dated work notes as history rather than treating them as current status. Do not copy canonical specifications into the repository.
+For each PR assess effects on README status and roadmap, specifications, commands and examples, interfaces, format and durability contracts, build and platform support, limitations and follow-ups. Update affected documentation with the code, or explain why no update is needed. Identify deferred or out-of-scope updates with justification; avoid unrelated churn. Completing a sub-PR does not by itself complete a stage.
+
+Specifications record intended contracts; implementation references describe delivered behavior grounded in source and tests; retrospectives record historical evidence. Keep status and links current. Verify relative links and anchors, source and test references, runnable examples and factual claims against code, tests and relevant CI. Distinguish tested coverage from guarantees and portable tests from native durability.
+
+Implementation reports and independent reviews must address documentation impact, relevant spec/implementation divergence, status accuracy, navigation and test/CI evidence. Treat incorrect, missing or misleading affected documentation as actionable, not merely aesthetic.
